@@ -604,6 +604,7 @@
   const btnEntendi = document.getElementById("evolucao-entendi");
   const btnX = document.getElementById("evolucao-fechar-x");
   const userId = (btnEntendi && btnEntendi.getAttribute("data-evolucao-user")) || "0";
+  const cache = {};
 
   function chaveDia() {
     const d = new Date();
@@ -616,6 +617,11 @@
   function abrir() {
     modal.hidden = false;
     document.body.classList.add("evolucao-aberta");
+    const ativo = modal.querySelector(".evolucao-painel:not(.is-hidden)");
+    if (ativo) {
+      const sel = ativo.querySelector(".evolucao-tipo-select");
+      if (sel && sel.value) renderDetalhe(ativo.getAttribute("data-evolucao-painel"), sel.value);
+    }
   }
 
   function fechar(marcarDia) {
@@ -628,6 +634,90 @@
 
   function jaViuHoje() {
     try { return localStorage.getItem(chaveDia()) === "1"; } catch (e) { return false; }
+  }
+
+  function dadosPainel(painelId) {
+    if (cache[painelId]) return cache[painelId];
+    const el = document.getElementById("evolucao-json-" + painelId);
+    if (!el) return [];
+    try {
+      cache[painelId] = JSON.parse(el.textContent || "[]");
+    } catch (e) {
+      cache[painelId] = [];
+    }
+    return cache[painelId];
+  }
+
+  function renderChart(container, serie) {
+    if (!container) return;
+    const vals = (serie || []).map(function (p) { return Number(p.n) || 0; });
+    const max = Math.max.apply(null, vals.concat([1]));
+    const w = 520, h = 180, padL = 36, padR = 12, padT = 16, padB = 36;
+    const innerW = w - padL - padR;
+    const innerH = h - padT - padB;
+    const n = Math.max(vals.length, 1);
+    const gap = innerW / n;
+
+    let bars = "";
+    let labels = "";
+    let linePts = [];
+    vals.forEach(function (v, i) {
+      const bh = (v / max) * innerH;
+      const x = padL + i * gap + gap * 0.18;
+      const bw = gap * 0.64;
+      const y = padT + innerH - bh;
+      bars += '<rect class="evolucao-bar" x="' + x + '" y="' + y + '" width="' + bw + '" height="' + Math.max(bh, 1) + '" rx="4"></rect>';
+      bars += '<text class="evolucao-bar-n" x="' + (x + bw / 2) + '" y="' + (y - 4) + '">' + v + "</text>";
+      labels += '<text class="evolucao-bar-m" x="' + (x + bw / 2) + '" y="' + (h - 10) + '">' + ((serie[i] && serie[i].mes_label) || "") + "</text>";
+      linePts.push((x + bw / 2) + "," + y);
+    });
+
+    const grid = [0, 0.25, 0.5, 0.75, 1].map(function (t) {
+      const y = padT + innerH * (1 - t);
+      const val = Math.round(max * t);
+      return '<line class="evolucao-gridline" x1="' + padL + '" y1="' + y + '" x2="' + (w - padR) + '" y2="' + y + '"></line>' +
+        '<text class="evolucao-gridn" x="' + (padL - 6) + '" y="' + (y + 3) + '">' + val + "</text>";
+    }).join("");
+
+    container.innerHTML =
+      '<svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="180" preserveAspectRatio="xMidYMid meet">' +
+      grid + bars +
+      '<polyline class="evolucao-line" fill="none" points="' + linePts.join(" ") + '"></polyline>' +
+      labels +
+      "</svg>";
+  }
+
+  function renderDetalhe(painelId, tipo) {
+    const lista = dadosPainel(painelId);
+    const item = lista.find(function (x) { return x.tipo === tipo; }) || lista[0];
+    const painel = modal.querySelector('[data-evolucao-painel="' + painelId + '"]');
+    if (!painel || !item) return;
+
+    const chart = painel.querySelector('[data-chart="' + painelId + '"]');
+    renderChart(chart, item.serie || []);
+
+    const box = painel.querySelector('[data-analise="' + painelId + '"]');
+    if (!box) return;
+    const kpis = box.querySelector(".evolucao-analise-kpis");
+    const insights = box.querySelector(".evolucao-insights");
+    const varTxt = item.variacao_pct == null ? "—" : (item.variacao_pct + "%");
+    const shareTxt = item.share_ultimo_pct == null ? "—" : (item.share_ultimo_pct + "%");
+    kpis.innerHTML =
+      '<div><span>Último mês</span><strong>' + item.ultimo + "</strong></div>" +
+      '<div><span>Δ vs anterior</span><strong>' + varTxt + "</strong></div>" +
+      '<div><span>Share no mês</span><strong>' + shareTxt + "</strong></div>" +
+      '<div><span>Média mensal</span><strong>' + item.media_mensal + "</strong></div>" +
+      '<div><span>Pico</span><strong>' + item.pico_mes + " (" + item.pico_n + ")</strong></div>" +
+      '<div><span>Tendência</span><strong class="evolucao-tend-label is-' + item.tendencia + '">' + item.tendencia + "</strong></div>";
+    insights.innerHTML = (item.insights || []).map(function (t) {
+      return "<li>" + t + "</li>";
+    }).join("") || "<li class='help'>Sem insights.</li>";
+
+    painel.querySelectorAll(".evolucao-row").forEach(function (tr) {
+      tr.classList.toggle("is-selected", tr.getAttribute("data-tipo") === item.tipo);
+    });
+    const sel = painel.querySelector(".evolucao-tipo-select");
+    if (sel && sel.value !== item.tipo) sel.value = item.tipo;
   }
 
   modal.querySelectorAll("[data-evolucao-tab]").forEach(function (tab) {
@@ -643,6 +733,28 @@
         p.classList.toggle("is-hidden", !on);
         p.hidden = !on;
       });
+      const sel = modal.querySelector('[data-evolucao-painel="' + id + '"] .evolucao-tipo-select');
+      if (sel && sel.value) renderDetalhe(id, sel.value);
+    });
+  });
+
+  modal.querySelectorAll(".evolucao-tipo-select").forEach(function (sel) {
+    sel.addEventListener("change", function () {
+      renderDetalhe(sel.getAttribute("data-painel"), sel.value);
+    });
+  });
+
+  modal.querySelectorAll(".evolucao-row").forEach(function (tr) {
+    function activate() {
+      const painel = tr.closest("[data-evolucao-painel]");
+      if (!painel) return;
+      renderDetalhe(painel.getAttribute("data-evolucao-painel"), tr.getAttribute("data-tipo"));
+      const detalhe = painel.querySelector(".evolucao-detalhe");
+      if (detalhe) detalhe.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    tr.addEventListener("click", activate);
+    tr.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); activate(); }
     });
   });
 
@@ -652,6 +764,13 @@
   modal.addEventListener("click", function (ev) {
     if (ev.target === modal) fechar(true);
   });
+
+  // pré-render do primeiro painel
+  const primeiro = modal.querySelector(".evolucao-painel");
+  if (primeiro) {
+    const sel = primeiro.querySelector(".evolucao-tipo-select");
+    if (sel && sel.value) renderDetalhe(primeiro.getAttribute("data-evolucao-painel"), sel.value);
+  }
 
   if (!jaViuHoje()) abrir();
 })();

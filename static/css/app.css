@@ -3059,146 +3059,119 @@ body.page-fpd .gestao-escopo + .help { display: none; }
   .reuniao-layout, .reuniao-quando { grid-template-columns: 1fr; }
 }
 
-
 /* -- Relatorio de evolucao na fila -- */
 body.evolucao-aberta { overflow: hidden; }
 .evolucao-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
+  position: fixed; inset: 0; z-index: 80;
   background: rgba(15, 23, 42, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
+  display: flex; align-items: center; justify-content: center; padding: 1rem;
 }
 .evolucao-overlay[hidden] { display: none !important; }
 .evolucao-modal {
-  width: min(1100px, 100%);
-  max-height: min(92vh, 900px);
-  overflow: auto;
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  display: flex;
-  flex-direction: column;
+  width: min(1120px, 100%); max-height: min(94vh, 960px); overflow: auto;
+  background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow);
+  display: flex; flex-direction: column;
 }
 .evolucao-h {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 1rem 1.15rem 0.5rem;
-  border-bottom: 1px solid var(--line);
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem;
+  padding: 1rem 1.15rem 0.5rem; border-bottom: 1px solid var(--line);
 }
 .evolucao-h h2 { margin: 0; font-size: 1.15rem; }
 .evolucao-sub { margin: 0.25rem 0 0; }
-.evolucao-tabs {
-  display: flex;
-  gap: 0.35rem;
-  padding: 0.75rem 1.15rem 0;
-  flex-wrap: wrap;
-}
+.evolucao-tabs { display: flex; gap: 0.35rem; padding: 0.75rem 1.15rem 0; flex-wrap: wrap; }
 .evolucao-tab {
-  border: 1px solid var(--line);
-  background: #f8fafc;
-  color: var(--ink);
-  border-radius: 999px;
-  padding: 0.4rem 0.85rem;
-  font-weight: 700;
-  font-size: 0.88rem;
-  cursor: pointer;
+  border: 1px solid var(--line); background: #f8fafc; color: var(--ink);
+  border-radius: 999px; padding: 0.4rem 0.85rem; font-weight: 700; font-size: 0.88rem; cursor: pointer;
 }
-.evolucao-tab.is-on {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: #fff;
-}
+.evolucao-tab.is-on { background: var(--brand); border-color: var(--brand); color: #fff; }
 .evolucao-painel { padding: 0.75rem 1.15rem 0.25rem; }
 .evolucao-painel.is-hidden { display: none; }
-.evolucao-escopo {
-  margin: 0 0 0.75rem;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
+.evolucao-escopo { margin: 0 0 0.75rem; color: var(--muted); font-size: 0.9rem; }
 .evolucao-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.6rem;
-  margin-bottom: 0.85rem;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 0.85rem;
 }
 .evolucao-kpi {
-  background: #f8fafc;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 0.7rem 0.8rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 12px;
+  padding: 0.7rem 0.8rem; display: flex; flex-direction: column; gap: 0.2rem;
 }
 .evolucao-kpi-l {
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  font-weight: 700;
+  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--muted); font-weight: 700;
 }
 .evolucao-kpi strong { font-size: 1.05rem; }
-.evolucao-serie {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  margin-bottom: 0.85rem;
-}
+.evolucao-serie { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.85rem; }
 .evolucao-serie-item {
-  min-width: 4.5rem;
-  text-align: center;
-  background: #eef8f5;
-  border: 1px solid #c9e8df;
-  border-radius: 10px;
-  padding: 0.45rem 0.55rem;
+  min-width: 4.5rem; text-align: center; background: #eef8f5;
+  border: 1px solid #c9e8df; border-radius: 10px; padding: 0.45rem 0.55rem;
 }
 .evolucao-serie-n { display: block; font-weight: 800; color: var(--brand); }
 .evolucao-serie-m { font-size: 0.75rem; color: var(--muted); }
-.evolucao-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(220px, 0.8fr);
-  gap: 0.85rem;
+.evolucao-tabela-wrap {
+  overflow: auto; border: 1px solid var(--line); border-radius: 12px; max-height: 280px;
 }
-.evolucao-tabela-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
 .evolucao-tabela { margin: 0; font-size: 0.85rem; }
 .evolucao-tabela th, .evolucao-tabela td { white-space: nowrap; }
-.evolucao-ranking {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 0.75rem 0.9rem;
-  background: #fcfcfd;
+.evolucao-tipo-cell { text-align: left !important; white-space: normal !important; min-width: 220px; }
+.evolucao-row { cursor: pointer; }
+.evolucao-row:hover { background: #f3fbf8; }
+.evolucao-row.is-selected { background: #e7f6f1; outline: 1px solid #b7e2d6; }
+.evolucao-tendencia {
+  display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 999px;
+  margin-right: 0.4rem; vertical-align: middle; background: #94a3b8;
 }
-.evolucao-ranking h3 {
-  margin: 0 0 0.55rem;
-  font-size: 0.92rem;
+.evolucao-tendencia.is-alta { background: #dc2626; }
+.evolucao-tendencia.is-queda { background: #16a34a; }
+.evolucao-tendencia.is-estavel { background: #64748b; }
+.evolucao-up { color: #b42318; font-weight: 700; }
+.evolucao-down { color: #067647; font-weight: 700; }
+.evolucao-detalhe {
+  margin-top: 0.9rem; border: 1px solid var(--line); border-radius: 12px;
+  padding: 0.85rem 0.95rem; background: #fcfcfd;
 }
-.evolucao-ranking ol {
-  margin: 0;
-  padding-left: 1.1rem;
-  display: grid;
-  gap: 0.35rem;
+.evolucao-detalhe-h {
+  display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center;
+  justify-content: space-between; margin-bottom: 0.75rem;
 }
-.evolucao-ranking li {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.5rem;
+.evolucao-detalhe-label { font-weight: 700; font-size: 0.9rem; }
+.evolucao-tipo-select {
+  min-width: min(420px, 100%); border: 1px solid var(--line); border-radius: 10px;
+  padding: 0.45rem 0.65rem; background: #fff; font: inherit;
 }
-.evolucao-rank-l { color: var(--ink); }
-.evolucao-rank-n { font-weight: 800; color: var(--brand); }
+.evolucao-detalhe-grid {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.9fr); gap: 0.85rem;
+}
+.evolucao-chart-card, .evolucao-analise {
+  border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem 0.8rem; background: #fff;
+}
+.evolucao-chart-title, .evolucao-analise h3 {
+  margin: 0 0 0.5rem; font-size: 0.92rem;
+}
+.evolucao-chart { width: 100%; min-height: 180px; }
+.evolucao-bar { fill: #148f7c; opacity: 0.85; }
+.evolucao-line { stroke: #0f6b5c; stroke-width: 2.5; }
+.evolucao-bar-n { font-size: 10px; text-anchor: middle; fill: #334155; font-weight: 700; }
+.evolucao-bar-m { font-size: 10px; text-anchor: middle; fill: #64748b; }
+.evolucao-gridline { stroke: #e2e8f0; stroke-width: 1; }
+.evolucao-gridn { font-size: 9px; text-anchor: end; fill: #94a3b8; }
+.evolucao-analise-kpis {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.45rem; margin-bottom: 0.65rem;
+}
+.evolucao-analise-kpis div {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 0.45rem 0.55rem;
+}
+.evolucao-analise-kpis span {
+  display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.03em;
+  color: var(--muted); font-weight: 700;
+}
+.evolucao-analise-kpis strong { font-size: 0.95rem; }
+.evolucao-tend-label.is-alta { color: #b42318; }
+.evolucao-tend-label.is-queda { color: #067647; }
+.evolucao-insights { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; color: var(--ink); }
 .evolucao-acoes {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0.85rem 1.15rem 1.1rem;
-  border-top: 1px solid var(--line);
-  margin-top: 0.5rem;
+  display: flex; justify-content: flex-end; padding: 0.85rem 1.15rem 1.1rem;
+  border-top: 1px solid var(--line); margin-top: 0.5rem;
 }
 @media (max-width: 900px) {
   .evolucao-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .evolucao-grid { grid-template-columns: 1fr; }
+  .evolucao-detalhe-grid { grid-template-columns: 1fr; }
 }

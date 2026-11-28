@@ -1571,6 +1571,12 @@ class FilaOsabTests(TestCase):
         self.assertContains(r, "modal-evolucao")
         self.assertContains(r, "Evolução")
         self.assertContains(r, "Entendi, fechar")
+        self.assertContains(r, "Tipo de demanda")
+        self.assertContains(r, "Analisar tipo de demanda")
+        self.assertTrue(r.context["evolucao"]["visoes"]["geral"]["dados"]["matriz"])
+        primeira = r.context["evolucao"]["visoes"]["geral"]["dados"]["matriz"][0]
+        self.assertIn("label", primeira)
+        self.assertIn("celulas", primeira)
 
     def test_evolucao_ignora_cancelados_duplicados(self):
         from tickets.evolucao import montar_relatorio_evolucao
@@ -1598,6 +1604,10 @@ class FilaOsabTests(TestCase):
                 status=StatusTicket.CANCELADO, resultado_status__iexact="DUPLICADO"
             ).count(),
         )
+        detalhe = rel["visoes"]["geral"]["dados"]["tipos_detalhe"]
+        self.assertTrue(detalhe)
+        self.assertIn("insights", detalhe[0])
+        self.assertIn("serie", detalhe[0])
 
     def test_fila_abre_em_a_tratar_e_separa_os_outros_status(self):
         self.ticket.status = StatusTicket.EM_ANALISE
