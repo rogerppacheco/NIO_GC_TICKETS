@@ -6,7 +6,6 @@
         <h2 id="evolucao-titulo">Evolução mensal dos tickets</h2>
         <p class="help evolucao-sub">
           Cancelados por duplicidade não entram nas contagens.
-          Clique em um tipo ou use o seletor para ver gráfico e análise.
           Atualizado em {{ evolucao.gerado_em|date:"d/m/Y H:i" }}.
         </p>
       </div>
@@ -31,103 +30,114 @@
              {% if forloop.first %}{% else %}hidden{% endif %}>
       <script type="application/json" id="evolucao-json-{{ visao.id }}">{{ visao.dados.tipos_detalhe_json|safe }}</script>
 
-      <p class="evolucao-escopo">{{ visao.subtitulo }}</p>
-
-      <div class="evolucao-kpis">
-        <div class="evolucao-kpi">
-          <span class="evolucao-kpi-l">Período</span>
-          <strong>{{ visao.dados.kpis.periodo }}</strong>
-        </div>
-        <div class="evolucao-kpi">
-          <span class="evolucao-kpi-l">Tickets em {{ visao.dados.kpis.mes_ultimo_label }}</span>
-          <strong>{{ visao.dados.kpis.tickets_ultimo_mes }}</strong>
-        </div>
-        <div class="evolucao-kpi">
-          <span class="evolucao-kpi-l">Variação vs mês anterior</span>
-          <strong>
-            {% if visao.dados.kpis.variacao_pct is None %}—{% else %}{{ visao.dados.kpis.variacao_pct }}%{% endif %}
-          </strong>
-        </div>
-        <div class="evolucao-kpi">
-          <span class="evolucao-kpi-l">Tipos distintos</span>
-          <strong>{{ visao.dados.kpis.tipos_distintos }}</strong>
-        </div>
-      </div>
-
-      {% if visao.dados.serie_total %}
-      <div class="evolucao-serie" aria-label="Total mensal">
-        {% for ponto in visao.dados.serie_total %}
-          <div class="evolucao-serie-item">
-            <span class="evolucao-serie-n">{{ ponto.total }}</span>
-            <span class="evolucao-serie-m">{{ ponto.mes_label }}</span>
+      <div class="evolucao-topo">
+        <p class="evolucao-escopo">{{ visao.subtitulo }}</p>
+        <div class="evolucao-kpis">
+          <div class="evolucao-kpi">
+            <span class="evolucao-kpi-l">Período</span>
+            <strong>{{ visao.dados.kpis.periodo }}</strong>
           </div>
-        {% endfor %}
-      </div>
-      {% endif %}
-
-      <div class="evolucao-tabela-wrap">
-        <table class="table evolucao-tabela">
-          <thead>
-            <tr>
-              <th>Tipo de demanda</th>
-              {% for mes in visao.dados.meses %}
-                <th>{{ mes }}</th>
-              {% endfor %}
-              <th>Total</th>
-              <th>Δ%</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for linha in visao.dados.matriz %}
-            <tr class="evolucao-row" data-tipo="{{ linha.tipo }}" tabindex="0" title="Ver detalhe de {{ linha.label }}">
-              <td class="evolucao-tipo-cell">
-                <span class="evolucao-tendencia is-{{ linha.tendencia }}" title="{{ linha.tendencia }}"></span>
-                {{ linha.label }}
-              </td>
-              {% for cel in linha.celulas %}
-                <td>{{ cel.n }}</td>
-              {% endfor %}
-              <td><strong>{{ linha.total }}</strong></td>
-              <td>
-                {% if linha.variacao_pct is None %}
-                  —
-                {% else %}
-                  <span class="{% if linha.variacao_pct > 0 %}evolucao-up{% elif linha.variacao_pct < 0 %}evolucao-down{% endif %}">
-                    {{ linha.variacao_pct }}%
-                  </span>
-                {% endif %}
-              </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="10">Sem tickets neste escopo.</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
+          <div class="evolucao-kpi">
+            <span class="evolucao-kpi-l">Tickets em {{ visao.dados.kpis.mes_ultimo_label }}</span>
+            <strong>{{ visao.dados.kpis.tickets_ultimo_mes }}</strong>
+          </div>
+          <div class="evolucao-kpi">
+            <span class="evolucao-kpi-l">Variação vs mês anterior</span>
+            <strong>
+              {% if visao.dados.kpis.variacao_pct is None %}—{% else %}{{ visao.dados.kpis.variacao_pct }}%{% endif %}
+            </strong>
+          </div>
+          <div class="evolucao-kpi">
+            <span class="evolucao-kpi-l">Tipos distintos</span>
+            <strong>{{ visao.dados.kpis.tipos_distintos }}</strong>
+          </div>
+        </div>
+        {% if visao.dados.serie_total %}
+        <div class="evolucao-serie" aria-label="Total mensal">
+          {% for ponto in visao.dados.serie_total %}
+            <div class="evolucao-serie-item">
+              <span class="evolucao-serie-n">{{ ponto.total }}</span>
+              <span class="evolucao-serie-m">{{ ponto.mes_label }}</span>
+            </div>
+          {% endfor %}
+        </div>
+        {% endif %}
       </div>
 
-      <div class="evolucao-detalhe">
-        <div class="evolucao-detalhe-h">
-          <label class="evolucao-detalhe-label" for="evolucao-tipo-{{ visao.id }}">
-            Analisar tipo de demanda
-          </label>
-          <select id="evolucao-tipo-{{ visao.id }}" class="evolucao-tipo-select" data-painel="{{ visao.id }}">
-            {% for item in visao.dados.tipos_detalhe %}
-              <option value="{{ item.tipo }}" {% if forloop.first %}selected{% endif %}>{{ item.label }}</option>
-            {% empty %}
-              <option value="">Sem tipos</option>
-            {% endfor %}
-          </select>
+      <div class="evolucao-subtabs" role="tablist" aria-label="Conteúdo">
+        <button type="button" class="evolucao-subtab is-on" data-subtab="tabela" data-painel="{{ visao.id }}">Tabela</button>
+        <button type="button" class="evolucao-subtab" data-subtab="analise" data-painel="{{ visao.id }}">Gráfico e análise</button>
+      </div>
+
+      <div class="evolucao-conteudo">
+        <div class="evolucao-pane is-on" data-pane="tabela" data-painel="{{ visao.id }}">
+          <div class="evolucao-tabela-wrap">
+            <table class="table evolucao-tabela">
+              <thead>
+                <tr>
+                  <th>Tipo de demanda</th>
+                  {% for mes in visao.dados.meses %}
+                    <th>{{ mes }}</th>
+                  {% endfor %}
+                  <th>Total</th>
+                  <th>Δ%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for linha in visao.dados.matriz %}
+                <tr class="evolucao-row" data-tipo="{{ linha.tipo }}" tabindex="0" title="Abrir análise de {{ linha.label }}">
+                  <td class="evolucao-tipo-cell">
+                    <span class="evolucao-tendencia is-{{ linha.tendencia }}" title="{{ linha.tendencia }}"></span>
+                    {{ linha.label }}
+                  </td>
+                  {% for cel in linha.celulas %}
+                    <td>{{ cel.n }}</td>
+                  {% endfor %}
+                  <td><strong>{{ linha.total }}</strong></td>
+                  <td>
+                    {% if linha.variacao_pct is None %}
+                      —
+                    {% else %}
+                      <span class="{% if linha.variacao_pct > 0 %}evolucao-up{% elif linha.variacao_pct < 0 %}evolucao-down{% endif %}">
+                        {{ linha.variacao_pct }}%
+                      </span>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="10">Sem tickets neste escopo.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="help evolucao-hint">Clique em um tipo para abrir a aba de gráfico e análise.</p>
         </div>
 
-        <div class="evolucao-detalhe-grid">
-          <div class="evolucao-chart-card">
-            <h3 class="evolucao-chart-title">Evolução mensal</h3>
-            <div class="evolucao-chart" data-chart="{{ visao.id }}" role="img" aria-label="Gráfico de evolução"></div>
-          </div>
-          <div class="evolucao-analise" data-analise="{{ visao.id }}">
-            <h3>Análise</h3>
-            <div class="evolucao-analise-kpis"></div>
-            <ul class="evolucao-insights"></ul>
+        <div class="evolucao-pane" data-pane="analise" data-painel="{{ visao.id }}" hidden>
+          <div class="evolucao-detalhe">
+            <div class="evolucao-detalhe-h">
+              <label class="evolucao-detalhe-label" for="evolucao-tipo-{{ visao.id }}">
+                Tipo de demanda
+              </label>
+              <select id="evolucao-tipo-{{ visao.id }}" class="evolucao-tipo-select" data-painel="{{ visao.id }}">
+                {% for item in visao.dados.tipos_detalhe %}
+                  <option value="{{ item.tipo }}" {% if forloop.first %}selected{% endif %}>{{ item.label }}</option>
+                {% empty %}
+                  <option value="">Sem tipos</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="evolucao-detalhe-grid">
+              <div class="evolucao-chart-card">
+                <h3 class="evolucao-chart-title">Evolução mensal</h3>
+                <div class="evolucao-chart" data-chart="{{ visao.id }}" role="img" aria-label="Gráfico de evolução"></div>
+              </div>
+              <div class="evolucao-analise" data-analise="{{ visao.id }}">
+                <h3>Análise</h3>
+                <div class="evolucao-analise-kpis"></div>
+                <ul class="evolucao-insights"></ul>
+              </div>
+            </div>
           </div>
         </div>
       </div>

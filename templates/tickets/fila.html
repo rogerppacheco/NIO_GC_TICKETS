@@ -620,7 +620,7 @@
     const ativo = modal.querySelector(".evolucao-painel:not(.is-hidden)");
     if (ativo) {
       const sel = ativo.querySelector(".evolucao-tipo-select");
-      if (sel && sel.value) renderDetalhe(ativo.getAttribute("data-evolucao-painel"), sel.value);
+      if (sel && sel.value) renderDetalhe(ativo.getAttribute("data-evolucao-painel"), sel.value, false);
     }
   }
 
@@ -652,7 +652,7 @@
     if (!container) return;
     const vals = (serie || []).map(function (p) { return Number(p.n) || 0; });
     const max = Math.max.apply(null, vals.concat([1]));
-    const w = 520, h = 180, padL = 36, padR = 12, padT = 16, padB = 36;
+    const w = 720, h = 260, padL = 40, padR = 14, padT = 20, padB = 40;
     const innerW = w - padL - padR;
     const innerH = h - padT - padB;
     const n = Math.max(vals.length, 1);
@@ -680,14 +680,28 @@
     }).join("");
 
     container.innerHTML =
-      '<svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="180" preserveAspectRatio="xMidYMid meet">' +
+      '<svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="260" preserveAspectRatio="xMidYMid meet">' +
       grid + bars +
       '<polyline class="evolucao-line" fill="none" points="' + linePts.join(" ") + '"></polyline>' +
       labels +
       "</svg>";
   }
 
-  function renderDetalhe(painelId, tipo) {
+  function mostrarSubtab(painelId, subtab) {
+    const painel = modal.querySelector('[data-evolucao-painel="' + painelId + '"]');
+    if (!painel) return;
+    painel.querySelectorAll(".evolucao-subtab").forEach(function (btn) {
+      const on = btn.getAttribute("data-subtab") === subtab;
+      btn.classList.toggle("is-on", on);
+    });
+    painel.querySelectorAll(".evolucao-pane").forEach(function (pane) {
+      const on = pane.getAttribute("data-pane") === subtab;
+      pane.classList.toggle("is-on", on);
+      pane.hidden = !on;
+    });
+  }
+
+  function renderDetalhe(painelId, tipo, irParaAnalise) {
     const lista = dadosPainel(painelId);
     const item = lista.find(function (x) { return x.tipo === tipo; }) || lista[0];
     const painel = modal.querySelector('[data-evolucao-painel="' + painelId + '"]');
@@ -718,6 +732,7 @@
     });
     const sel = painel.querySelector(".evolucao-tipo-select");
     if (sel && sel.value !== item.tipo) sel.value = item.tipo;
+    if (irParaAnalise) mostrarSubtab(painelId, "analise");
   }
 
   modal.querySelectorAll("[data-evolucao-tab]").forEach(function (tab) {
@@ -733,14 +748,27 @@
         p.classList.toggle("is-hidden", !on);
         p.hidden = !on;
       });
+      mostrarSubtab(id, "tabela");
       const sel = modal.querySelector('[data-evolucao-painel="' + id + '"] .evolucao-tipo-select');
-      if (sel && sel.value) renderDetalhe(id, sel.value);
+      if (sel && sel.value) renderDetalhe(id, sel.value, false);
+    });
+  });
+
+  modal.querySelectorAll(".evolucao-subtab").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const painelId = btn.getAttribute("data-painel");
+      const sub = btn.getAttribute("data-subtab");
+      mostrarSubtab(painelId, sub);
+      if (sub === "analise") {
+        const sel = modal.querySelector('[data-evolucao-painel="' + painelId + '"] .evolucao-tipo-select');
+        if (sel && sel.value) renderDetalhe(painelId, sel.value, false);
+      }
     });
   });
 
   modal.querySelectorAll(".evolucao-tipo-select").forEach(function (sel) {
     sel.addEventListener("change", function () {
-      renderDetalhe(sel.getAttribute("data-painel"), sel.value);
+      renderDetalhe(sel.getAttribute("data-painel"), sel.value, false);
     });
   });
 
@@ -748,9 +776,7 @@
     function activate() {
       const painel = tr.closest("[data-evolucao-painel]");
       if (!painel) return;
-      renderDetalhe(painel.getAttribute("data-evolucao-painel"), tr.getAttribute("data-tipo"));
-      const detalhe = painel.querySelector(".evolucao-detalhe");
-      if (detalhe) detalhe.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      renderDetalhe(painel.getAttribute("data-evolucao-painel"), tr.getAttribute("data-tipo"), true);
     }
     tr.addEventListener("click", activate);
     tr.addEventListener("keydown", function (ev) {
@@ -769,7 +795,7 @@
   const primeiro = modal.querySelector(".evolucao-painel");
   if (primeiro) {
     const sel = primeiro.querySelector(".evolucao-tipo-select");
-    if (sel && sel.value) renderDetalhe(primeiro.getAttribute("data-evolucao-painel"), sel.value);
+    if (sel && sel.value) renderDetalhe(primeiro.getAttribute("data-evolucao-painel"), sel.value, false);
   }
 
   if (!jaViuHoje()) abrir();

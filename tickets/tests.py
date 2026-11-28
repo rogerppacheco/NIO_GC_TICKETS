@@ -1572,7 +1572,8 @@ class FilaOsabTests(TestCase):
         self.assertContains(r, "Evolução")
         self.assertContains(r, "Entendi, fechar")
         self.assertContains(r, "Tipo de demanda")
-        self.assertContains(r, "Analisar tipo de demanda")
+        self.assertContains(r, "Gráfico e análise")
+        self.assertContains(r, "evolucao-subtab")
         self.assertTrue(r.context["evolucao"]["visoes"]["geral"]["dados"]["matriz"])
         primeira = r.context["evolucao"]["visoes"]["geral"]["dados"]["matriz"][0]
         self.assertIn("label", primeira)
