@@ -106,12 +106,25 @@ TRADEHUB_R2_PREFIX = os.environ.get("TRADEHUB_R2_PREFIX", "tradehub/").strip() o
 if not TRADEHUB_R2_PREFIX.endswith("/"):
     TRADEHUB_R2_PREFIX += "/"
 
+def _normalize_s3_public_domain(raw: str) -> str:
+    """Host público sem scheme/barra — ex.: arquivos.nioprojetos.com.br."""
+    host = (raw or "").strip()
+    host = host.replace("https://", "").replace("http://", "").split("/")[0]
+    return host.rstrip(".")
+
+
 R2_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "").strip()
 R2_ACCESS_KEY_ID = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
 R2_SECRET_ACCESS_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
 R2_BUCKET_NAME = os.environ.get("R2_BUCKET_NAME", "").strip()
-R2_CUSTOM_DOMAIN = os.environ.get("R2_CUSTOM_DOMAIN", "").strip()  # ex.: media.seudominio.com
-R2_PUBLIC_BASE_URL = os.environ.get("R2_PUBLIC_BASE_URL", "").strip()  # ex.: https://pub-xxx.r2.dev
+# Domínio custom do R2 (preferir). Alias S3_CUSTOM_DOMAIN = mesmo valor.
+R2_CUSTOM_DOMAIN = _normalize_s3_public_domain(
+    os.environ.get("R2_CUSTOM_DOMAIN")
+    or os.environ.get("S3_CUSTOM_DOMAIN")
+    or ""
+)
+# Legado: URL pública .r2.dev — firewalls corporativos costumam bloquear.
+R2_PUBLIC_BASE_URL = os.environ.get("R2_PUBLIC_BASE_URL", "").strip()
 
 USE_R2 = all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME])
 
@@ -119,6 +132,7 @@ if USE_R2:
     AWS_ACCESS_KEY_ID = R2_ACCESS_KEY_ID
     AWS_SECRET_ACCESS_KEY = R2_SECRET_ACCESS_KEY
     AWS_STORAGE_BUCKET_NAME = R2_BUCKET_NAME
+    # API S3 (upload/delete) continua no endpoint Cloudflare — NÃO é a URL pública.
     AWS_S3_ENDPOINT_URL = f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
     AWS_S3_REGION_NAME = "auto"
     AWS_DEFAULT_ACL = None
@@ -127,17 +141,20 @@ if USE_R2:
     AWS_S3_OBJECT_PARAMETERS = {"CacheControl": "public, max-age=86400"}
     AWS_S3_SIGNATURE_VERSION = "s3v4"
     AWS_S3_ADDRESSING_STYLE = "path"
+    AWS_S3_URL_PROTOCOL = "https:"
+    AWS_S3_USE_SSL = True
 
     if R2_CUSTOM_DOMAIN:
+        # URLs geradas: https://arquivos.nioprojetos.com.br/anexos/...
         AWS_S3_CUSTOM_DOMAIN = R2_CUSTOM_DOMAIN
         MEDIA_URL = f"https://{R2_CUSTOM_DOMAIN}/"
     elif R2_PUBLIC_BASE_URL:
-        # URL pública do bucket (r2.dev) — sem barra final no env
+        # Fallback legado (.r2.dev) — migrar para R2_CUSTOM_DOMAIN / S3_CUSTOM_DOMAIN.
         base = R2_PUBLIC_BASE_URL.rstrip("/")
-        AWS_S3_CUSTOM_DOMAIN = base.replace("https://", "").replace("http://", "")
-        MEDIA_URL = f"{base}/"
+        AWS_S3_CUSTOM_DOMAIN = _normalize_s3_public_domain(base)
+        MEDIA_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/"
     else:
-        # Fallback: endpoint do R2 (só funciona se o bucket permitir leitura pública)
+        # Sem domínio público: URLs assinadas via endpoint S3.
         AWS_S3_CUSTOM_DOMAIN = None
         MEDIA_URL = f"{AWS_S3_ENDPOINT_URL}/{R2_BUCKET_NAME}/"
         AWS_QUERYSTRING_AUTH = True
