@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -46,6 +48,11 @@ class TradeHubPagesTests(TestCase):
         self.assertContains(resp, "Baixar estes arquivos tem custo?")
         self.assertNotContains(resp, "Uso interno")
         self.assertNotContains(resp, "Tire as suas dúvidas")
+        self.assertNotContains(resp, "Sincronizar arquivos")
+
+    def test_sync_negado_para_parceiro(self):
+        resp = self.client.post(reverse("tradehub_sync"))
+        self.assertEqual(resp.status_code, 403)
 
     def test_secao_manuais_mostra_destaques(self):
         resp = self.client.get(reverse("tradehub_secao", args=["manuais"]))
@@ -138,3 +145,38 @@ class TradeHubEquipeTests(TestCase):
         resp = self.client.get(reverse("tradehub_secao", args=["prospeccao"]))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Prospecção")
+
+    def test_gerencia_ve_botao_sync_especialista_nao(self):
+        self._login_staff(PerfilStaff.Papel.ESPECIALISTA)
+        resp = self.client.get(reverse("tradehub"))
+        self.assertNotContains(resp, "Sincronizar arquivos")
+        self._login_staff(PerfilStaff.Papel.GERENCIA)
+        resp = self.client.get(reverse("tradehub"))
+        self.assertContains(resp, "Sincronizar arquivos")
+        self.assertContains(resp, reverse("tradehub_sync"))
+
+    def test_sync_negado_para_especialista(self):
+        self._login_staff(PerfilStaff.Papel.ESPECIALISTA)
+        resp = self.client.post(reverse("tradehub_sync"))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_sync_ok_para_gestor(self):
+        self._login_staff(PerfilStaff.Papel.GESTOR)
+        fake = {
+            "n_dirs": 1,
+            "n_files": 2,
+            "n_errors": 0,
+            "n_novos": 1,
+            "n_pulados": 1,
+            "total_mb": 0.1,
+            "elapsed_sec": 0.2,
+            "novos_paths": [],
+        }
+        with patch("tradehub._mirror.sincronizar", return_value=fake), patch(
+            "tickets.tradehub_views._enviar_novos_r2", return_value={"enviados": 0, "erros": 0, "pulado": True}
+        ):
+            resp = self.client.post(reverse("tradehub_sync"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["status"], "success")
+        self.assertIn("Catálogo atualizado", data["message"])

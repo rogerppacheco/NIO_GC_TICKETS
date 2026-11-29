@@ -1,18 +1,79 @@
 from __future__ import annotations
 
+import logging
 import mimetypes
+import threading
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from . import tradehub_catalogo as catalogo
+from .acesso import eh_admin, eh_gerencia
+
+logger = logging.getLogger(__name__)
+_SYNC_LOCK = threading.Lock()
 
 
 def _prefixo_categoria(slug: str) -> str:
     return f"materiais/{slug}/"
+
+
+def pode_sincronizar_tradehub(user) -> bool:
+    """Admin (gestor), gerência ou superuser."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    return eh_admin(user) or eh_gerencia(user)
+
+
+def _enviar_novos_r2(rel_paths: list[str]) -> dict:
+    """Envia só arquivos novos ao R2 (quando configurado)."""
+    if not rel_paths or not getattr(settings, "USE_R2", False):
+        return {"enviados": 0, "erros": 0, "pulado": True}
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError:
+        return {"enviados": 0, "erros": 0, "pulado": True, "motivo": "boto3 ausente"}
+
+    cliente = boto3.client(
+        "s3",
+        endpoint_url=settings.AWS_S3_ENDPOINT_URL,
+        aws_access_key_id=settings.R2_ACCESS_KEY_ID,
+        aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
+        region_name="auto",
+        config=Config(signature_version="s3v4"),
+    )
+    bucket = settings.R2_BUCKET_NAME
+    raiz = Path(settings.TRADEHUB_DIR)
+    enviados = 0
+    erros = 0
+    for rel in rel_paths:
+        local = raiz / rel
+        if not local.is_file():
+            continue
+        key = catalogo.chave_r2(rel)
+        ctype = mimetypes.guess_type(local.name)[0] or "application/octet-stream"
+        try:
+            cliente.upload_file(
+                str(local),
+                bucket,
+                key,
+                ExtraArgs={
+                    "ContentType": ctype,
+                    "CacheControl": "public, max-age=86400",
+                },
+            )
+            enviados += 1
+        except Exception as exc:  # noqa: BLE001 — reporta e segue
+            erros += 1
+            logger.warning("Tradehub R2 falhou %s: %s", rel, exc)
+    return {"enviados": enviados, "erros": erros, "pulado": False}
 
 
 @login_required
@@ -30,8 +91,59 @@ def tradehub_inicio(request: HttpRequest) -> HttpResponse:
             "faq": dados.get("faq") or [],
             "grupos": grupos,
             "q": q,
+            "pode_sync_tradehub": pode_sincronizar_tradehub(request.user),
         },
     )
+
+
+@login_required
+@require_POST
+def tradehub_sync(request: HttpRequest) -> JsonResponse:
+    if not pode_sincronizar_tradehub(request.user):
+        return JsonResponse(
+            {"status": "error", "message": "Sem permissão para sincronizar o catálogo."},
+            status=403,
+        )
+    if not _SYNC_LOCK.acquire(blocking=False):
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Já existe uma sincronização em andamento. Aguarde e tente de novo.",
+            },
+            status=409,
+        )
+    try:
+        from tradehub._mirror import sincronizar
+
+        resultado = sincronizar(root=Path(settings.TRADEHUB_DIR))
+        r2 = _enviar_novos_r2(resultado.get("novos_paths") or [])
+        catalogo.invalidar_caches()
+        msg = (
+            f"Catálogo atualizado: {resultado.get('n_files', 0)} arquivo(s), "
+            f"{resultado.get('n_novos', 0)} novo(s), "
+            f"{resultado.get('n_errors', 0)} erro(s)."
+        )
+        if not r2.get("pulado"):
+            msg += f" R2: {r2.get('enviados', 0)} enviado(s)."
+        return JsonResponse(
+            {
+                "status": "success",
+                "message": msg,
+                "resultado": resultado,
+                "r2": r2,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 — responde JSON amigável
+        logger.exception("Falha ao sincronizar Tradehub")
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": f"Falha ao sincronizar o catálogo: {exc}",
+            },
+            status=500,
+        )
+    finally:
+        _SYNC_LOCK.release()
 
 
 @login_required

@@ -133,6 +133,12 @@ def conteudo() -> dict:
     return _conteudo()
 
 
+def invalidar_caches() -> None:
+    """Limpa caches em memória após atualizar inventario/conteudo no disco."""
+    _conteudo.cache_clear()
+    _inventario.cache_clear()
+
+
 def prefixo_r2() -> str:
     prefixo = getattr(settings, "TRADEHUB_R2_PREFIX", "tradehub/") or "tradehub/"
     return prefixo if prefixo.endswith("/") else prefixo + "/"

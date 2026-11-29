@@ -52,13 +52,13 @@ def looks_like_dir(url: str) -> bool:
     return "." not in name
 
 
-def local_path(url: str) -> Path:
+def local_path(url: str, *, root: Path = ROOT) -> Path:
     rel = unquote(urlparse(url).path)
     prefix = urlparse(BASE).path
     if rel.startswith(prefix):
         rel = rel[len(prefix) :]
     rel = rel.lstrip("/")
-    return MIRROR / rel
+    return (root / "materiais") / rel
 
 
 def collect() -> tuple[list[str], list[str], list[dict]]:
@@ -103,13 +103,13 @@ def collect() -> tuple[list[str], list[str], list[dict]]:
     return dirs, files, errors
 
 
-def download_one(url: str) -> dict:
-    dest = local_path(url)
+def download_one(url: str, *, root: Path = ROOT) -> dict:
+    dest = local_path(url, root=root)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and dest.stat().st_size > 0:
         return {
             "url": url,
-            "path": str(dest.relative_to(ROOT)).replace("\\", "/"),
+            "path": str(dest.relative_to(root)).replace("\\", "/"),
             "bytes": dest.stat().st_size,
             "skipped": True,
         }
@@ -120,31 +120,30 @@ def download_one(url: str) -> dict:
     dest.write_bytes(data)
     return {
         "url": url,
-        "path": str(dest.relative_to(ROOT)).replace("\\", "/"),
+        "path": str(dest.relative_to(root)).replace("\\", "/"),
         "bytes": len(data),
         "content_type": ctype,
+        "skipped": False,
     }
 
 
-def main() -> None:
+def sincronizar(*, root: Path | None = None, workers: int = WORKERS) -> dict:
+    """Lista o site oficial, baixa arquivos ausentes e grava inventario.json."""
+    base_root = Path(root) if root else ROOT
+    mirror_dir = base_root / "materiais"
     t0 = time.time()
-    MIRROR.mkdir(parents=True, exist_ok=True)
-    print("Listando pastas...", flush=True)
+    mirror_dir.mkdir(parents=True, exist_ok=True)
     dirs, files, errors = collect()
-    print(f"dirs={len(dirs)} files={len(files)} list_errors={len(errors)}", flush=True)
     downloaded: list[dict] = []
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        futs = {pool.submit(download_one, u): u for u in files}
-        done = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(download_one, u, root=base_root): u for u in files}
         for fut in as_completed(futs):
             row = fut.result()
             downloaded.append(row)
             if row.get("error"):
                 errors.append(row)
-            done += 1
-            if done % 25 == 0 or done == len(files):
-                print(f"download {done}/{len(files)}", flush=True)
     ok = [f for f in downloaded if not f.get("error")]
+    novos = [f for f in ok if not f.get("skipped")]
     inventory = {
         "source": BASE,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -152,27 +151,31 @@ def main() -> None:
         "n_dirs": len(dirs),
         "n_files": len(ok),
         "n_errors": len(errors),
+        "n_novos": len(novos),
+        "n_pulados": sum(1 for f in ok if f.get("skipped")),
         "total_bytes": sum(f.get("bytes") or 0 for f in ok),
         "dirs": dirs,
         "files": ok,
         "errors": errors,
     }
-    (ROOT / "inventario.json").write_text(
+    (base_root / "inventario.json").write_text(
         json.dumps(inventory, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print(
-        json.dumps(
-            {
-                "n_dirs": inventory["n_dirs"],
-                "n_files": inventory["n_files"],
-                "n_errors": inventory["n_errors"],
-                "total_mb": round(inventory["total_bytes"] / (1024 * 1024), 1),
-                "elapsed_sec": inventory["elapsed_sec"],
-            },
-            indent=2,
-        ),
-        flush=True,
-    )
+    return {
+        "n_dirs": inventory["n_dirs"],
+        "n_files": inventory["n_files"],
+        "n_errors": inventory["n_errors"],
+        "n_novos": inventory["n_novos"],
+        "n_pulados": inventory["n_pulados"],
+        "total_mb": round(inventory["total_bytes"] / (1024 * 1024), 1),
+        "elapsed_sec": inventory["elapsed_sec"],
+        "novos_paths": [f["path"] for f in novos if f.get("path")],
+    }
+
+
+def main() -> None:
+    resultado = sincronizar()
+    print(json.dumps(resultado, indent=2, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

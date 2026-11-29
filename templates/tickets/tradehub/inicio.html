@@ -1,11 +1,31 @@
 {% extends "base.html" %}
 {% block title %}{{ nome }} · NIO ESPECIALISTA Tickets{% endblock %}
 {% block content %}
-<div class="hero">
+<div class="hero hero-compact thub-hero">
   <div>
     <h1>{{ nome }}</h1>
     <p>{{ home.intro }}</p>
   </div>
+  {% if pode_sync_tradehub %}
+  <div class="thub-hero-actions">
+    <button
+      type="button"
+      class="btn btn-secondary thub-sync-btn"
+      id="thub-sync-btn"
+      data-sync-url="{% url 'tradehub_sync' %}"
+      title="Espelhar arquivos do Trade Hub oficial"
+    >
+      <span class="thub-sync-ico" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M21 12a9 9 0 1 1-2.6-6.4"/>
+          <path d="M21 3v6h-6"/>
+        </svg>
+      </span>
+      <span class="thub-sync-label">Sincronizar arquivos</span>
+      <span class="thub-sync-spinner" hidden aria-hidden="true"></span>
+    </button>
+  </div>
+  {% endif %}
 </div>
 
 <form method="get" class="panel kit-busca">
@@ -60,5 +80,82 @@
     {% endfor %}
   </div>
 </section>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if pode_sync_tradehub %}
+<script>
+(function () {
+  var btn = document.getElementById("thub-sync-btn");
+  if (!btn) return;
+  var label = btn.querySelector(".thub-sync-label");
+  var spinner = btn.querySelector(".thub-sync-spinner");
+  var ico = btn.querySelector(".thub-sync-ico");
+  var url = btn.getAttribute("data-sync-url");
+  var csrf = (document.cookie.match(/(?:^|; )csrftoken=([^;]+)/) || [])[1];
+  if (!csrf) {
+    var meta = document.querySelector("[name=csrfmiddlewaretoken]");
+    if (meta) csrf = meta.value;
+  }
+  if (!csrf) {
+    var inp = document.createElement("input");
+    /* fallback: cookie pode estar ausente em alguns ambientes; usa header X-CSRFToken via meta no base */
+  }
+
+  function setLoading(on) {
+    btn.disabled = !!on;
+    btn.classList.toggle("is-loading", !!on);
+    btn.setAttribute("aria-busy", on ? "true" : "false");
+    if (label) label.textContent = on ? "Sincronizando..." : "Sincronizar arquivos";
+    if (spinner) spinner.hidden = !on;
+    if (ico) ico.hidden = !!on;
+  }
+
+  function csrfToken() {
+    var m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+    if (m) return decodeURIComponent(m[1]);
+    var el = document.querySelector("input[name=csrfmiddlewaretoken]");
+    return el ? el.value : "";
+  }
+
+  btn.addEventListener("click", function () {
+    if (btn.disabled) return;
+    if (!window.confirm("Sincronizar o catálogo com o Trade Hub oficial? Isso pode levar alguns minutos.")) {
+      return;
+    }
+    setLoading(true);
+    fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-CSRFToken": csrfToken(),
+        "Accept": "application/json",
+        "X-Requested-With": "XMLHttpRequest"
+      }
+    })
+      .then(function (r) {
+        return r.json().then(function (data) {
+          return { ok: r.ok, status: r.status, data: data || {} };
+        }).catch(function () {
+          return { ok: r.ok, status: r.status, data: { message: "Resposta inválida do servidor." } };
+        });
+      })
+      .then(function (res) {
+        if (res.ok && res.data.status === "success") {
+          alert(res.data.message || "Catálogo atualizado com sucesso!");
+          window.location.reload();
+          return;
+        }
+        setLoading(false);
+        alert((res.data && res.data.message) || ("Falha na sincronização (" + res.status + ")."));
+      })
+      .catch(function (err) {
+        setLoading(false);
+        alert("Erro de rede ao sincronizar: " + (err && err.message ? err.message : err));
+      });
+  });
+})();
+</script>
 {% endif %}
 {% endblock %}

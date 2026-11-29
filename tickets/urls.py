@@ -70,6 +70,7 @@ urlpatterns = [
     path("abrir/", views.portal_inicio, name="portal_inicio"),
     path("abrir/demanda/", views.abrir_demanda, name="abrir_demanda"),
     path("tradehub/", tradehub_views.tradehub_inicio, name="tradehub"),
+    path("tradehub/sync/", tradehub_views.tradehub_sync, name="tradehub_sync"),
     path("tradehub/arquivo/<path:rel>", tradehub_views.tradehub_arquivo, name="tradehub_arquivo"),
     path("tradehub/<slug:slug>/", tradehub_views.tradehub_secao, name="tradehub_secao"),
     path("tradehub/<slug:slug>/<path:pasta>/", tradehub_views.tradehub_secao, name="tradehub_pasta"),
