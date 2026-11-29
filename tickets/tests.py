@@ -4004,7 +4004,7 @@ class RevisaoDescricaoIATests(TestCase):
         self.assertGreaterEqual(dry["pendentes"], 1)
 
         with patch("tickets.tasks.revisar_descricao_ticket.apply_async") as apply_async:
-            resultado = backfill_revisao_descricoes.run(delay_seconds=1.5, limit=10)
+            resultado = backfill_revisao_descricoes.run(delay_seconds=15.0, limit=10)
         self.assertTrue(resultado["ok"])
         self.assertGreaterEqual(resultado["enfileirados"], 1)
         ids_enfileirados = [c.kwargs["args"][0] for c in apply_async.call_args_list]

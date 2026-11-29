@@ -21,13 +21,18 @@ class Command(BaseCommand):
         parser.add_argument(
             "--delay",
             type=float,
-            default=1.5,
-            help="Intervalo em segundos entre cada task (countdown). Padrão: 1.5",
+            default=15.0,
+            help="Intervalo em segundos entre cada task (countdown). Padrão: 15 (free tier ~5/min).",
         )
         parser.add_argument(
             "--abertos",
             action="store_true",
             help="Restringe a tickets Novo / Em análise.",
+        )
+        parser.add_argument(
+            "--novos",
+            action="store_true",
+            help="Restringe apenas a tickets com status Novo (sem tratamento).",
         )
         parser.add_argument(
             "--dry-run",
@@ -50,14 +55,20 @@ class Command(BaseCommand):
             raise CommandError("--delay não pode ser negativo")
 
         only_open = bool(options["abertos"])
+        only_novo = bool(options["novos"])
+        if only_open and only_novo:
+            raise CommandError("Use --novos ou --abertos, não os dois.")
         dry_run = bool(options["dry_run"])
-        pendentes = _queryset_tickets_sem_descricao_limpa(only_open=only_open).count()
+        pendentes = _queryset_tickets_sem_descricao_limpa(
+            only_open=only_open, only_novo=only_novo
+        ).count()
         self.stdout.write(f"Pendentes de revisão: {pendentes}")
 
         kwargs = {
             "limit": limit,
             "delay_seconds": delay,
             "only_open": only_open,
+            "only_novo": only_novo,
             "dry_run": dry_run,
         }
 
@@ -80,6 +91,6 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Enfileirados {resultado.get('enfileirados', 0)} ticket(s) "
-                f"(delay={delay}s, only_open={only_open})."
+                f"(delay={delay}s, only_novo={only_novo}, only_open={only_open})."
             )
         )

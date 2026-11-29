@@ -176,7 +176,11 @@ def enfileirar_notificacoes_ticket_criado(ticket_id: int, ator_id: int | None = 
     return notificar_ticket_criado.delay(ticket_id, ator_id)
 
 
-def _queryset_tickets_sem_descricao_limpa(*, only_open: bool = False):
+def _queryset_tickets_sem_descricao_limpa(
+    *,
+    only_open: bool = False,
+    only_novo: bool = False,
+):
     """Tickets com texto livre ainda sem revisão da IA."""
     from django.db.models import Q
 
@@ -187,7 +191,9 @@ def _queryset_tickets_sem_descricao_limpa(*, only_open: bool = False):
         .filter(Q(descricao_limpa__isnull=True) | Q(descricao_limpa=""))
         .order_by("id")
     )
-    if only_open:
+    if only_novo:
+        qs = qs.filter(status=StatusTicket.NOVO)
+    elif only_open:
         qs = qs.filter(status__in=[StatusTicket.NOVO, StatusTicket.EM_ANALISE])
     return qs
 
@@ -195,22 +201,23 @@ def _queryset_tickets_sem_descricao_limpa(*, only_open: bool = False):
 @shared_task(
     bind=True,
     name="tickets.backfill_revisao_descricoes",
-    soft_time_limit=300,
-    time_limit=360,
+    soft_time_limit=600,
+    time_limit=720,
 )
 def backfill_revisao_descricoes(
     self,
     limit: int | None = None,
-    delay_seconds: float = 1.5,
+    delay_seconds: float = 15.0,
     only_open: bool = False,
+    only_novo: bool = False,
     dry_run: bool = False,
 ) -> dict:
     """
     Enfileira revisão Gemini em lote para tickets sem descricao_limpa.
 
-    Usa countdown escalonado para respeitar a cota gratuita da API.
+    Usa countdown escalonado para respeitar a cota gratuita (~5 req/min).
     """
-    qs = _queryset_tickets_sem_descricao_limpa(only_open=only_open)
+    qs = _queryset_tickets_sem_descricao_limpa(only_open=only_open, only_novo=only_novo)
     total_pendente = qs.count()
     if dry_run:
         resultado = {
@@ -219,6 +226,7 @@ def backfill_revisao_descricoes(
             "pendentes": total_pendente,
             "limit": limit,
             "only_open": only_open,
+            "only_novo": only_novo,
         }
         logger.info("backfill_revisao_descricoes dry_run %s", resultado)
         return resultado
@@ -238,6 +246,7 @@ def backfill_revisao_descricoes(
         "pendentes_antes": total_pendente,
         "delay_seconds": delay,
         "only_open": only_open,
+        "only_novo": only_novo,
         "limit": limit,
     }
     logger.info("backfill_revisao_descricoes %s", resultado)
