@@ -937,23 +937,18 @@ class EspecialistaAcessoTests(TestCase):
             },
         }
     )
-    def test_dashboard_calcula_fte_e_tickets_por_fte(self):
+    def test_dashboard_shell_v2(self):
         self.client.force_login(self.gestor)
         r = self.client.get(reverse("dashboard"))
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.context["fte_total"], Decimal("2.00"))
-        self.assertEqual(r.context["tickets_mes"], 2)
-        self.assertEqual(r.context["tickets_por_fte"], 1.0)
-        self.assertContains(r, "FTE da equipe")
-        self.assertContains(r, "Tickets / FTE")
-        self.assertContains(r, "Este mês")
-        self.assertContains(r, "Todos parceiros")
-        self.ticket_ana.tipo = TipoDemanda.SEM_SLOT
-        self.ticket_ana.save(update_fields=["tipo"])
-        r = self.client.get(reverse("dashboard"))
-        labels = [row["label"] for row in r.context["por_tipo"]]
-        self.assertIn(TipoDemanda.SEM_SLOT.label, labels)
-        self.assertNotIn("Sinalização", labels)
+        self.assertTrue(r.context["mostrar_filtro_especialista"])
+        self.assertContains(r, "dash-app")
+        self.assertContains(r, "dash-v2")
+        self.assertContains(r, reverse("dashboard_dados"))
+        self.assertContains(r, "Total no período")
+        self.assertContains(r, "Performance da equipe")
+        self.assertContains(r, "dashboard.js")
+        self.assertContains(r, "apexcharts")
 
     @override_settings(
         STORAGES={
@@ -963,7 +958,7 @@ class EspecialistaAcessoTests(TestCase):
             },
         }
     )
-    def test_dashboard_filtra_periodo_parceiro_e_especialista(self):
+    def test_dashboard_filtros_via_api(self):
         antigo = Ticket.objects.create(
             parceiro=self.pdv_ana, tipo=TipoDemanda.RESET_SENHA, tt="TT-OLD"
         )
@@ -971,28 +966,42 @@ class EspecialistaAcessoTests(TestCase):
             criado_em=timezone.now() - timedelta(days=40)
         )
         self.client.force_login(self.gestor)
-        mes = self.client.get(reverse("dashboard"))
-        self.assertEqual(mes.context["periodo"], "mes")
-        self.assertEqual(mes.context["total"], 2)
+        hoje = timezone.localdate()
+        mes = self.client.get(
+            reverse("dashboard_dados"),
+            {"de": hoje.replace(day=1).isoformat(), "ate": hoje.isoformat()},
+        )
+        self.assertEqual(mes.status_code, 200)
+        self.assertEqual(mes.json()["kpis"]["total"], 2)
 
-        tudo = self.client.get(reverse("dashboard"), {"periodo": "tudo"})
-        self.assertEqual(tudo.context["periodo"], "tudo")
-        self.assertEqual(tudo.context["total"], 3)
+        amplo = self.client.get(
+            reverse("dashboard_dados"),
+            {
+                "de": (hoje - timedelta(days=60)).isoformat(),
+                "ate": hoje.isoformat(),
+            },
+        )
+        self.assertEqual(amplo.json()["kpis"]["total"], 3)
 
         pdv = self.client.get(
-            reverse("dashboard"),
-            {"periodo": "tudo", "parceiro": self.pdv_ana.pk},
+            reverse("dashboard_dados"),
+            {
+                "de": (hoje - timedelta(days=60)).isoformat(),
+                "ate": hoje.isoformat(),
+                "parceiro": self.pdv_ana.pk,
+            },
         )
-        self.assertEqual(pdv.context["total"], 2)
-        self.assertContains(pdv, "PDV Ana")
+        self.assertEqual(pdv.json()["kpis"]["total"], 2)
 
         spec = self.client.get(
-            reverse("dashboard"),
-            {"periodo": "tudo", "especialista": self.spec.pk},
+            reverse("dashboard_dados"),
+            {
+                "de": (hoje - timedelta(days=60)).isoformat(),
+                "ate": hoje.isoformat(),
+                "especialista": self.spec.pk,
+            },
         )
-        self.assertEqual(spec.context["total"], 2)
-        self.assertEqual(spec.context["fte_total"], Decimal("1.00"))
-        self.assertContains(spec, "FTE do especialista")
+        self.assertEqual(spec.json()["kpis"]["total"], 2)
 
     @override_settings(
         STORAGES={

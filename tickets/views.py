@@ -1739,121 +1739,23 @@ def dashboard_dados(request: HttpRequest) -> JsonResponse:
 
 @login_required
 def dashboard(request: HttpRequest) -> HttpResponse:
+    """Shell HTML do dashboard v2 — dados via /dashboard/dados/ (AJAX)."""
     hoje = timezone.localdate()
     periodo, de, ate = _periodo_dashboard(request, hoje)
-    parceiros_qs = parceiros_visiveis(request.user).filter(ativo=True)
-    especialistas_qs = qs_equipe()
-    data = request.GET.copy()
-    data["periodo"] = periodo
-    if de:
-        data["de"] = de.isoformat()
-    else:
-        data.pop("de", None)
-    if ate:
-        data["ate"] = ate.isoformat()
-    else:
-        data.pop("ate", None)
-
-    form = DashboardFiltroForm(
-        data,
-        parceiros_qs=parceiros_qs,
-        especialistas_qs=especialistas_qs,
-    )
+    if de is None and ate is None:
+        de, ate = hoje.replace(day=1), hoje
+    elif de is None:
+        de = (ate - timedelta(days=29)) if ate else hoje.replace(day=1)
+    elif ate is None:
+        ate = hoje
     gestor = eh_admin(request.user) or eh_gerencia(request.user)
-    if not gestor:
-        form.fields.pop("especialista", None)
-    cleaned = form.cleaned_data if form.is_valid() else {}
-    parceiro_sel = cleaned.get("parceiro")
-    spec_sel = cleaned.get("especialista") if gestor else None
-
-    base = tickets_visiveis(request.user)
-    if parceiro_sel:
-        base = base.filter(parceiro=parceiro_sel)
-    if spec_sel:
-        base = base.filter(parceiro__especialista=spec_sel)
-    if de:
-        base = base.filter(criado_em__date__gte=de)
-    if ate:
-        base = base.filter(criado_em__date__lte=ate)
-
-    por_status = dict(
-        base.values_list("status").annotate(c=Count("id")).values_list("status", "c")
-    )
-    total = base.count()
-    por_tipo_raw = list(base.values("tipo").annotate(c=Count("id")).order_by("-c"))
-    labels = dict(TipoDemanda.choices)
-    por_tipo = []
-    for row in por_tipo_raw:
-        qtd = int(row["c"] or 0)
-        full = labels.get(row["tipo"], row["tipo"])
-        por_tipo.append(
-            {
-                "tipo": row["tipo"],
-                "label": full,
-                "label_full": full,
-                "c": qtd,
-                "pct": round((100.0 * qtd / total), 1) if total else 0.0,
-            }
-        )
-
-    if spec_sel and getattr(spec_sel, "perfil_staff", None):
-        fte_total = spec_sel.perfil_staff.fte or Decimal("0")
-    else:
-        fte_total = qs_equipe().aggregate(total=Sum("perfil_staff__fte"))["total"] or Decimal("0")
-    tickets_por_fte = round(float(total) / float(fte_total), 1) if fte_total else 0.0
-
-    qs_params = request.GET.copy()
-
-    def _url_periodo(nome: str) -> str:
-        q = qs_params.copy()
-        q.pop("de", None)
-        q.pop("ate", None)
-        if nome == "mes":
-            q.pop("periodo", None)
-        else:
-            q["periodo"] = nome
-        encoded = q.urlencode()
-        return f"{reverse('dashboard')}?{encoded}" if encoded else reverse("dashboard")
-
-    prod_label = {
-        "mes": "Tickets / FTE (mês)",
-        "7d": "Tickets / FTE (7 dias)",
-        "30d": "Tickets / FTE (30 dias)",
-        "tudo": "Tickets / FTE",
-        "custom": "Tickets / FTE",
-    }.get(periodo, "Tickets / FTE")
-
     return render(
         request,
         "tickets/dashboard.html",
         {
-            "form": form,
             "periodo": periodo,
             "periodo_de": de,
             "periodo_ate": ate,
-            "url_mes": _url_periodo("mes"),
-            "url_7d": _url_periodo("7d"),
-            "url_30d": _url_periodo("30d"),
-            "url_tudo": _url_periodo("tudo"),
-            "filtros_ativos": bool(parceiro_sel or spec_sel or periodo != "mes"),
-            "total": total,
-            "abertos": base.exclude(
-                status__in=[
-                    StatusTicket.RESOLVIDO,
-                    StatusTicket.FECHADO,
-                    StatusTicket.CANCELADO,
-                ]
-            ).count(),
-            "novos": base.filter(status=StatusTicket.NOVO).count(),
-            "por_status": por_status,
-            "por_tipo": por_tipo,
-            "por_tipo_total": sum(r["c"] for r in por_tipo),
-            "recentes": base.select_related("parceiro")[:15],
-            "fte_total": fte_total,
-            "fte_label": "FTE do especialista" if spec_sel else "FTE da equipe",
-            "prod_label": prod_label,
-            "tickets_mes": total,
-            "tickets_por_fte": tickets_por_fte,
             "mostrar_filtro_especialista": gestor,
         },
     )
