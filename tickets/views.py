@@ -85,7 +85,7 @@ from .models import (
     Ticket,
     TipoDemanda,
 )
-from .dashboard_analytics import montar_dashboard
+from .dashboard_analytics import escopo_padrao, montar_analise_fila, montar_dashboard
 from .evolucao import montar_relatorio_evolucao
 from .evolucao_excel import resposta_excel_evolucao
 from .services import (
@@ -1894,7 +1894,7 @@ def _periodo_dashboard(request: HttpRequest, hoje: date) -> tuple[str, date | No
     return periodo, de, ate
 
 
-def _dashboard_cache_key(user, params) -> str:
+def _dashboard_cache_key(user, params, *, prefix: str = "dash:v2") -> str:
     """Chave estável por usuário + filtros (TTL curto evita KPI stale)."""
     partes = [
         str(getattr(user, "pk", 0) or 0),
@@ -1904,17 +1904,40 @@ def _dashboard_cache_key(user, params) -> str:
         str(params.get("especialista") or ""),
         str(params.get("status") or ""),
         str(params.get("periodo") or ""),
+        str(params.get("escopo") or "meus"),
+        str(params.get("fila") or ""),
     ]
     digest = hashlib.sha256("|".join(partes).encode("utf-8")).hexdigest()[:24]
-    return f"dash:v1:{digest}"
+    return f"{prefix}:{digest}"
+
+
+def _dashboard_params(request: HttpRequest):
+    """Normaliza QueryDict com escopo resolvido (evita colisão de cache)."""
+    params = request.GET.copy()
+    escopo = (params.get("escopo") or "").strip().lower()
+    if escopo not in {"meus", "global"}:
+        params["escopo"] = escopo_padrao(request.user)
+    return params
 
 
 def _dashboard_payload(request: HttpRequest) -> dict:
     ttl = int(getattr(settings, "DASHBOARD_CACHE_TTL", 300) or 300)
-    key = _dashboard_cache_key(request.user, request.GET)
+    params = _dashboard_params(request)
+    key = _dashboard_cache_key(request.user, params, prefix="dash:v2")
     payload = cache.get(key)
     if payload is None:
-        payload = montar_dashboard(request.user, request.GET)
+        payload = montar_dashboard(request.user, params)
+        cache.set(key, payload, ttl)
+    return payload
+
+
+def _analise_fila_payload(request: HttpRequest) -> dict:
+    ttl = int(getattr(settings, "DASHBOARD_CACHE_TTL", 300) or 300)
+    params = _dashboard_params(request)
+    key = _dashboard_cache_key(request.user, params, prefix="dash:fila:v1")
+    payload = cache.get(key)
+    if payload is None:
+        payload = montar_analise_fila(request.user, params)
         cache.set(key, payload, ttl)
     return payload
 
@@ -1934,11 +1957,28 @@ def dashboard_fragment(request: HttpRequest) -> HttpResponse:
     resp = render(
         request,
         "tickets/_dashboard_kpis.html",
-        {"kpis": payload.get("kpis") or {}},
+        {
+            "kpis": payload.get("kpis") or {},
+            "filas": payload.get("filas") or [],
+            "escopo": (payload.get("meta") or {}).get("escopo") or "meus",
+            "analise_url": reverse("dashboard_analise"),
+        },
     )
     # Dispara recarga dos gráficos ApexCharts no cliente.
     resp["HX-Trigger"] = '{"dashChartReload": true}'
     return resp
+
+
+@login_required
+@require_GET
+def dashboard_analise(request: HttpRequest) -> HttpResponse:
+    """Fragmento HTMX: análise drill-down de uma fila (gargalos, tipificação, aging)."""
+    payload = _analise_fila_payload(request)
+    return render(
+        request,
+        "tickets/_dashboard_analise_fila.html",
+        {"analise": payload},
+    )
 
 
 @login_required
@@ -1953,7 +1993,16 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     elif ate is None:
         ate = hoje
     gestor = eh_admin(request.user) or eh_gerencia(request.user)
-    kpis_iniciais = {"total": "—", "pendentes": "—", "tempo_medio_label": "—", "taxa_reincidencia_pct": None}
+    escopo = (request.GET.get("escopo") or "").strip().lower()
+    if escopo not in {"meus", "global"}:
+        escopo = escopo_padrao(request.user)
+    kpis_iniciais = {
+        "total": "—",
+        "pendentes": "—",
+        "tempo_medio_label": "—",
+        "taxa_reincidencia_pct": None,
+        "sla_violado": "—",
+    }
     return render(
         request,
         "tickets/dashboard.html",
@@ -1963,6 +2012,9 @@ def dashboard(request: HttpRequest) -> HttpResponse:
             "periodo_ate": ate,
             "mostrar_filtro_especialista": gestor,
             "kpis": kpis_iniciais,
+            "filas": [],
+            "escopo": escopo,
+            "analise_url": reverse("dashboard_analise"),
         },
     )
 

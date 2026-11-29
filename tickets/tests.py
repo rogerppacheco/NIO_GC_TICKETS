@@ -765,7 +765,10 @@ class DashboardAnalyticsApiTests(TestCase):
         self.assertEqual(data["kpis"]["total"], 3)
         self.assertEqual(data["kpis"]["pendentes"], 2)
         self.assertEqual(data["kpis"]["taxa_reincidencia_pct"], 33.3)
+        self.assertIn("sla_violado", data["kpis"])
+        self.assertEqual(data["meta"]["escopo"], "global")
         self.assertEqual(data["meta"]["granularidade"], "dia")
+        self.assertTrue(data["filas"])
         self.assertTrue(data["evolucao"])
         self.assertTrue(any(p["n"] > 0 for p in data["top_parceiros"]))
         self.assertTrue(data["tipo_prioridade"])
@@ -783,6 +786,7 @@ class DashboardAnalyticsApiTests(TestCase):
                 "de": hoje.replace(day=1).isoformat(),
                 "ate": hoje.isoformat(),
                 "status": StatusTicket.NOVO,
+                "escopo": "global",
             },
         )
         self.assertEqual(r.status_code, 200)
@@ -799,12 +803,47 @@ class DashboardAnalyticsApiTests(TestCase):
         )
         self.assertEqual(r.status_code, 200)
         data = r.json()
-        # só tickets do PDV Ana
+        # só tickets do PDV Ana (Meus Tickets)
+        self.assertEqual(data["meta"]["escopo"], "meus")
         self.assertEqual(data["kpis"]["total"], 2)
         self.assertEqual(data["opcoes"]["especialistas"], [])
         ids_parceiro = {p["id"] for p in data["opcoes"]["parceiros"]}
         self.assertIn(self.pdv_ana.pk, ids_parceiro)
         self.assertNotIn(self.pdv_outro.pk, ids_parceiro)
+
+    def test_dashboard_analise_fila_fragment(self):
+        self.client.force_login(self.gestor)
+        hoje = timezone.localdate()
+        r = self.client.get(
+            reverse("dashboard_analise"),
+            {
+                "de": hoje.replace(day=1).isoformat(),
+                "ate": hoje.isoformat(),
+                "fila": StatusTicket.NOVO,
+                "escopo": "global",
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Top 5 gargalos")
+        self.assertContains(r, "Tipificação")
+        self.assertContains(r, "Envelhecimento")
+        self.assertContains(r, "dash-analise-data")
+        self.assertContains(r, "Fila: Novo")
+
+    def test_dashboard_escopo_meus_gestor(self):
+        self.client.force_login(self.gestor)
+        hoje = timezone.localdate()
+        r = self.client.get(
+            reverse("dashboard_dados"),
+            {
+                "de": hoje.replace(day=1).isoformat(),
+                "ate": hoje.isoformat(),
+                "escopo": "meus",
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        # Gestor não é especialista de nenhum PDV do setUp
+        self.assertEqual(r.json()["kpis"]["total"], 0)
 
 
 class EspecialistaAcessoTests(TestCase):
@@ -945,7 +984,12 @@ class EspecialistaAcessoTests(TestCase):
         self.assertContains(r, "dash-app")
         self.assertContains(r, "dash-v2")
         self.assertContains(r, reverse("dashboard_dados"))
+        self.assertContains(r, reverse("dashboard_analise"))
         self.assertContains(r, "Total no período")
+        self.assertContains(r, "SLA violado")
+        self.assertContains(r, "Visão Global")
+        self.assertContains(r, "Meus Tickets")
+        self.assertContains(r, "analise-fila-container")
         self.assertContains(r, "Performance da equipe")
         self.assertContains(r, "dashboard.js")
         self.assertContains(r, "apexcharts")

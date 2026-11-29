@@ -5,9 +5,11 @@
 {% block content %}
 <section class="dash-v2" id="dash-app"
          data-api-url="{% url 'dashboard_dados' %}"
+         data-analise-url="{% url 'dashboard_analise' %}"
          data-show-especialista="{{ mostrar_filtro_especialista|yesno:'1,0' }}"
          data-de="{{ periodo_de|date:'Y-m-d' }}"
-         data-ate="{{ periodo_ate|date:'Y-m-d' }}">
+         data-ate="{{ periodo_ate|date:'Y-m-d' }}"
+         data-escopo="{{ escopo|default:'meus' }}">
 
   <header class="dash-v2-hero">
     <div>
@@ -16,6 +18,16 @@
       <p class="dash-v2-sub" id="dash-periodo-label">Carregando indicadores…</p>
     </div>
     <div class="dash-v2-hero-actions">
+      <div class="dash-v2-escopo" role="group" aria-label="Escopo do dashboard">
+        <button type="button"
+                class="dash-v2-escopo-btn{% if escopo != 'global' %} is-on{% endif %}"
+                data-escopo="meus"
+                id="dash-escopo-meus">Meus Tickets</button>
+        <button type="button"
+                class="dash-v2-escopo-btn{% if escopo == 'global' %} is-on{% endif %}"
+                data-escopo="global"
+                id="dash-escopo-global">Visão Global</button>
+      </div>
       <button type="button" class="btn btn-secondary" id="dash-exportar" title="Baixar imagens dos gráficos">
         Exportar gráficos
       </button>
@@ -25,10 +37,11 @@
 
   <form class="dash-v2-filtros" id="dash-filtros" autocomplete="off"
         hx-get="{% url 'dashboard_fragment' %}"
-        hx-target="#dash-kpis"
+        hx-target="#dash-kpis-wrap"
         hx-swap="outerHTML"
         hx-trigger="change delay:200ms"
         hx-indicator="#dash-htmx-indicator">
+    <input type="hidden" name="escopo" id="dash-escopo" value="{{ escopo|default:'meus' }}">
     <div class="dash-v2-atalhos" role="group" aria-label="Atalhos de período">
       <button type="button" class="dash-v2-chip is-on" data-preset="mes">Este mês</button>
       <button type="button" class="dash-v2-chip" data-preset="7d">7 dias</button>
@@ -50,7 +63,7 @@
       </select>
     </div>
     {% if mostrar_filtro_especialista %}
-    <div class="dash-v2-field">
+    <div class="dash-v2-field" id="dash-esp-wrap">
       <label for="dash-especialista">Especialista</label>
       <select id="dash-especialista" name="especialista" class="fila-pick" aria-label="Especialista">
         <option value="">Todos especialistas</option>
@@ -72,6 +85,10 @@
   </div>
 
   {% include "tickets/_dashboard_kpis.html" %}
+
+  <div id="analise-fila-container" class="dash-v2-analise-host" aria-live="polite">
+    <p class="help dash-v2-analise-placeholder">Selecione uma fila acima para abrir a análise detalhada.</p>
+  </div>
 
   <div class="dash-v2-grid dash-v2-grid-2">
     <section class="dash-v2-card">

@@ -1,39 +1,67 @@
-{# Fragmento HTMX dos KPIs do dashboard #}
-<div class="dash-v2-kpis" id="dash-kpis" aria-live="polite">
-  <article class="dash-v2-kpi" data-kpi="total">
-    <div class="dash-v2-kpi-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16M8 15v4M12 11v8M16 7v12"/></svg>
+{# Fragmento HTMX: KPIs + atalhos de fila (drill-down) #}
+<div id="dash-kpis-wrap" aria-live="polite">
+  <div class="dash-v2-kpis" id="dash-kpis">
+    <article class="dash-v2-kpi" data-kpi="total">
+      <div class="dash-v2-kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16M8 15v4M12 11v8M16 7v12"/></svg>
+      </div>
+      <div>
+        <span class="dash-v2-kpi-label" title="Total de tickets no período filtrado">Total no período</span>
+        <strong class="dash-v2-kpi-value" id="kpi-total">{{ kpis.total|default:"—" }}</strong>
+      </div>
+    </article>
+    <article class="dash-v2-kpi is-ok" data-kpi="tempo">
+      <div class="dash-v2-kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/></svg>
+      </div>
+      <div>
+        <span class="dash-v2-kpi-label" title="Média de tempo_retorno_segundos dos tickets com retorno registrado">Tempo médio de retorno</span>
+        <strong class="dash-v2-kpi-value" id="kpi-tempo">{{ kpis.tempo_medio_label|default:"—" }}</strong>
+      </div>
+    </article>
+    <article class="dash-v2-kpi is-alert" data-kpi="sla">
+      <div class="dash-v2-kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 8v5"/><circle cx="12" cy="16" r="1"/><circle cx="12" cy="12" r="9"/></svg>
+      </div>
+      <div>
+        <span class="dash-v2-kpi-label" title="Tickets Novo/Em análise fora do SLA (15 min crítico / 2 h normal)">SLA violado</span>
+        <strong class="dash-v2-kpi-value" id="kpi-sla">{{ kpis.sla_violado|default:"—" }}</strong>
+      </div>
+    </article>
+    <article class="dash-v2-kpi is-warn" data-kpi="pendentes">
+      <div class="dash-v2-kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l3 2"/></svg>
+      </div>
+      <div>
+        <span class="dash-v2-kpi-label" title="Tickets em Novo, Em análise, Aguardando ou Encaminhado">Pendentes</span>
+        <strong class="dash-v2-kpi-value" id="kpi-pendentes">{{ kpis.pendentes|default:"—" }}</strong>
+      </div>
+    </article>
+  </div>
+
+  <section class="dash-v2-filas" aria-label="Filas para análise">
+    <div class="dash-v2-filas-h">
+      <h2>Análise por fila</h2>
+      <p>Clique em uma fila para ver gargalos, tipificação e envelhecimento</p>
     </div>
-    <div>
-      <span class="dash-v2-kpi-label" title="Total de tickets no período filtrado">Total no período</span>
-      <strong class="dash-v2-kpi-value" id="kpi-total">{{ kpis.total|default:"—" }}</strong>
+    <div class="dash-v2-filas-grid" id="dash-filas" role="tablist">
+      {% for f in filas %}
+      <button type="button"
+              class="dash-v2-fila-card{% if forloop.first %} is-on{% endif %}"
+              role="tab"
+              data-fila="{{ f.id }}"
+              hx-get="{{ analise_url }}?fila={{ f.id }}"
+              hx-include="#dash-filtros"
+              hx-target="#analise-fila-container"
+              hx-swap="innerHTML"
+              hx-indicator="#dash-analise-indicator">
+        <span class="dash-v2-fila-label">{{ f.label }}</span>
+        <strong class="dash-v2-fila-n">{{ f.n }}</strong>
+      </button>
+      {% empty %}
+      <p class="help">Carregando filas…</p>
+      {% endfor %}
     </div>
-  </article>
-  <article class="dash-v2-kpi is-warn" data-kpi="pendentes">
-    <div class="dash-v2-kpi-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l3 2"/></svg>
-    </div>
-    <div>
-      <span class="dash-v2-kpi-label" title="Tickets em Novo, Em análise, Aguardando ou Encaminhado">Pendentes</span>
-      <strong class="dash-v2-kpi-value" id="kpi-pendentes">{{ kpis.pendentes|default:"—" }}</strong>
-    </div>
-  </article>
-  <article class="dash-v2-kpi is-ok" data-kpi="tempo">
-    <div class="dash-v2-kpi-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/></svg>
-    </div>
-    <div>
-      <span class="dash-v2-kpi-label" title="Média de tempo_retorno_segundos dos tickets com retorno registrado">Tempo médio de retorno</span>
-      <strong class="dash-v2-kpi-value" id="kpi-tempo">{{ kpis.tempo_medio_label|default:"—" }}</strong>
-    </div>
-  </article>
-  <article class="dash-v2-kpi is-alert" data-kpi="reincidencia">
-    <div class="dash-v2-kpi-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12a8 8 0 0 1 14-5M20 12a8 8 0 0 1-14 5"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
-    </div>
-    <div>
-      <span class="dash-v2-kpi-label" title="Percentual de tickets marcados como reincidente">Taxa de reincidência</span>
-      <strong class="dash-v2-kpi-value" id="kpi-reincidencia">{% if kpis.taxa_reincidencia_pct != None %}{{ kpis.taxa_reincidencia_pct }}%{% else %}—{% endif %}</strong>
-    </div>
-  </article>
+    <span id="dash-analise-indicator" class="htmx-indicator help" aria-live="polite">Carregando análise…</span>
+  </section>
 </div>

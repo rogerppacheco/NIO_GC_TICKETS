@@ -5,12 +5,14 @@
   if (!root || typeof ApexCharts === "undefined") return;
 
   var apiUrl = root.getAttribute("data-api-url");
+  var analiseUrl = root.getAttribute("data-analise-url");
   var showEsp = root.getAttribute("data-show-especialista") === "1";
   var elDe = document.getElementById("dash-de");
   var elAte = document.getElementById("dash-ate");
   var elParceiro = document.getElementById("dash-parceiro");
   var elEsp = document.getElementById("dash-especialista");
   var elStatus = document.getElementById("dash-status");
+  var elEscopo = document.getElementById("dash-escopo");
   var elPeriodo = document.getElementById("dash-periodo-label");
   var elGran = document.getElementById("dash-granularidade");
   var statusBar = document.getElementById("dash-status-bar");
@@ -19,12 +21,20 @@
   var pager = document.getElementById("dash-equipe-pager");
   var pageLabel = document.getElementById("dash-equipe-page-label");
 
-  var charts = { status: null, parceiros: null, evolucao: null, tipo: null };
+  var charts = {
+    status: null,
+    parceiros: null,
+    evolucao: null,
+    tipo: null,
+    gargalos: null,
+    tipificacao: null,
+  };
   var equipeRows = [];
   var equipePage = 0;
   var PAGE_SIZE = 8;
   var debounceTimer = null;
   var abortCtrl = null;
+  var filaAtiva = null;
 
   var COLORS = {
     brand: "#0f6b5c",
@@ -75,9 +85,33 @@
     if (elDe && elDe.value) q.set("de", elDe.value);
     if (elAte && elAte.value) q.set("ate", elAte.value);
     if (elParceiro && elParceiro.value) q.set("parceiro", elParceiro.value);
-    if (showEsp && elEsp && elEsp.value) q.set("especialista", elEsp.value);
+    if (showEsp && elEsp && elEsp.value && escopoAtual() === "global") {
+      q.set("especialista", elEsp.value);
+    }
     if (elStatus && elStatus.value) q.set("status", elStatus.value);
+    q.set("escopo", escopoAtual());
     return q;
+  }
+
+  function escopoAtual() {
+    return (elEscopo && elEscopo.value) || root.getAttribute("data-escopo") || "meus";
+  }
+
+  function setEscopo(valor) {
+    if (!elEscopo) return;
+    elEscopo.value = valor === "global" ? "global" : "meus";
+    root.setAttribute("data-escopo", elEscopo.value);
+    document.querySelectorAll(".dash-v2-escopo-btn").forEach(function (btn) {
+      btn.classList.toggle("is-on", btn.getAttribute("data-escopo") === elEscopo.value);
+    });
+    var wrap = document.getElementById("dash-esp-wrap");
+    if (wrap) wrap.hidden = elEscopo.value !== "global";
+    // Dispara HTMX nos KPIs + recarga dos gráficos.
+    if (window.htmx) {
+      htmx.trigger("#dash-filtros", "change");
+    }
+    scheduleLoad();
+    if (filaAtiva) carregarAnalise(filaAtiva);
   }
 
   function fillSelect(el, items, keepValue, emptyLabel) {
@@ -105,8 +139,14 @@
     }
   }
 
-  function renderDonut(elId, rows) {
-    destroyChart("status");
+  function destroyAnaliseCharts() {
+    destroyChart("gargalos");
+    destroyChart("tipificacao");
+  }
+
+  function renderDonut(elId, rows, chartKey) {
+    chartKey = chartKey || "status";
+    destroyChart(chartKey);
     var el = document.getElementById(elId);
     if (!el) return;
     var labels = rows.map(function (r) { return r.label; });
@@ -115,7 +155,7 @@
       el.innerHTML = '<p class="help dash-v2-empty">Sem dados neste recorte.</p>';
       return;
     }
-    charts.status = new ApexCharts(el, {
+    charts[chartKey] = new ApexCharts(el, {
       chart: { type: "donut", height: 320, animations: { enabled: true, speed: 700 }, toolbar: { show: false } },
       labels: labels,
       series: series,
@@ -129,19 +169,24 @@
             size: "62%",
             labels: {
               show: true,
-              total: { show: true, label: "Total", formatter: function (w) {
-                return w.globals.seriesTotals.reduce(function (a, b) { return a + b; }, 0);
-              } },
+              total: {
+                show: true,
+                label: "Total",
+                formatter: function (w) {
+                  return w.globals.seriesTotals.reduce(function (a, b) { return a + b; }, 0);
+                },
+              },
             },
           },
         },
       },
     });
-    charts.status.render();
+    charts[chartKey].render();
   }
 
-  function renderParceiros(elId, rows) {
-    destroyChart("parceiros");
+  function renderParceiros(elId, rows, chartKey) {
+    chartKey = chartKey || "parceiros";
+    destroyChart(chartKey);
     var el = document.getElementById(elId);
     if (!el) return;
     var cats = rows.map(function (r) { return r.label; }).reverse();
@@ -150,7 +195,7 @@
       el.innerHTML = '<p class="help dash-v2-empty">Sem dados neste recorte.</p>';
       return;
     }
-    charts.parceiros = new ApexCharts(el, {
+    charts[chartKey] = new ApexCharts(el, {
       chart: { type: "bar", height: 320, toolbar: { show: false }, animations: { speed: 650 } },
       plotOptions: { bar: { horizontal: true, borderRadius: 6, barHeight: "68%" } },
       series: [{ name: "Tickets", data: data }],
@@ -161,7 +206,7 @@
       grid: { borderColor: "#e7ebf0", strokeDashArray: 4 },
       tooltip: { y: { formatter: function (v) { return v + " tickets"; } } },
     });
-    charts.parceiros.render();
+    charts[chartKey].render();
   }
 
   function renderEvolucao(elId, rows) {
@@ -288,11 +333,51 @@
   }
 
   function updateKpis(kpis) {
-    document.getElementById("kpi-total").textContent = kpis.total != null ? kpis.total : "—";
-    document.getElementById("kpi-pendentes").textContent = kpis.pendentes != null ? kpis.pendentes : "—";
-    document.getElementById("kpi-tempo").textContent = kpis.tempo_medio_label || "—";
-    document.getElementById("kpi-reincidencia").textContent =
-      kpis.taxa_reincidencia_pct != null ? kpis.taxa_reincidencia_pct + "%" : "—";
+    var elTotal = document.getElementById("kpi-total");
+    var elPend = document.getElementById("kpi-pendentes");
+    var elTempo = document.getElementById("kpi-tempo");
+    var elSla = document.getElementById("kpi-sla");
+    if (elTotal) elTotal.textContent = kpis.total != null ? kpis.total : "—";
+    if (elPend) elPend.textContent = kpis.pendentes != null ? kpis.pendentes : "—";
+    if (elTempo) elTempo.textContent = kpis.tempo_medio_label || "—";
+    if (elSla) elSla.textContent = kpis.sla_violado != null ? kpis.sla_violado : "—";
+  }
+
+  function paintFilas(filas) {
+    var host = document.getElementById("dash-filas");
+    if (!host || !analiseUrl) return;
+    if (!filas || !filas.length) {
+      host.innerHTML = '<p class="help">Sem filas no recorte.</p>';
+      return;
+    }
+    var ativa = filaAtiva || (filas[0] && filas[0].id);
+    host.innerHTML = filas
+      .map(function (f) {
+        var on = f.id === ativa ? " is-on" : "";
+        return (
+          '<button type="button" class="dash-v2-fila-card' +
+          on +
+          '" role="tab" data-fila="' +
+          f.id +
+          '" hx-get="' +
+          analiseUrl +
+          "?fila=" +
+          encodeURIComponent(f.id) +
+          '" hx-include="#dash-filtros" hx-target="#analise-fila-container" hx-swap="innerHTML" hx-indicator="#dash-analise-indicator">' +
+          '<span class="dash-v2-fila-label">' +
+          String(f.label).replace(/</g, "&lt;") +
+          "</span>" +
+          '<strong class="dash-v2-fila-n">' +
+          f.n +
+          "</strong></button>"
+        );
+      })
+      .join("");
+    if (window.htmx) htmx.process(host);
+    if (ativa) {
+      filaAtiva = ativa;
+      carregarAnalise(ativa);
+    }
   }
 
   function applyPayload(data) {
@@ -303,22 +388,56 @@
 
     var meta = data.meta || {};
     if (elPeriodo) {
+      var escopoLabel = meta.escopo === "global" ? "Visão Global" : "Meus Tickets";
       elPeriodo.textContent =
-        "Período " + fmtBr(meta.de) + " a " + fmtBr(meta.ate) +
-        " · atualizado " + (meta.gerado_em ? new Date(meta.gerado_em).toLocaleString("pt-BR") : "agora");
+        escopoLabel +
+        " · período " +
+        fmtBr(meta.de) +
+        " a " +
+        fmtBr(meta.ate) +
+        " · atualizado " +
+        (meta.gerado_em ? new Date(meta.gerado_em).toLocaleString("pt-BR") : "agora");
     }
     if (elGran) {
       elGran.textContent =
-        meta.granularidade === "semana"
-          ? "Agrupado por semana"
-          : "Agrupado por dia";
+        meta.granularidade === "semana" ? "Agrupado por semana" : "Agrupado por dia";
     }
 
-    renderDonut("chart-status", data.por_status || []);
-    renderParceiros("chart-parceiros", data.top_parceiros || []);
+    paintFilas(data.filas || data.por_status || []);
+    renderDonut("chart-status", data.por_status || [], "status");
+    renderParceiros("chart-parceiros", data.top_parceiros || [], "parceiros");
     renderEvolucao("chart-evolucao", data.evolucao || []);
     renderTipoPrio("chart-tipo-prio", data.tipo_prioridade || []);
     renderEquipe(data.equipe || []);
+  }
+
+  function renderAnaliseFromDom() {
+    destroyAnaliseCharts();
+    var dataEl = document.getElementById("dash-analise-data");
+    if (!dataEl) return;
+    var data;
+    try {
+      data = JSON.parse(dataEl.textContent);
+    } catch (e) {
+      return;
+    }
+    renderParceiros("chart-gargalos", data.gargalos || [], "gargalos");
+    renderDonut("chart-tipificacao", data.tipificacao || [], "tipificacao");
+  }
+
+  function carregarAnalise(filaId) {
+    if (!analiseUrl || !filaId || !window.htmx) return;
+    filaAtiva = filaId;
+    document.querySelectorAll(".dash-v2-fila-card").forEach(function (btn) {
+      btn.classList.toggle("is-on", btn.getAttribute("data-fila") === filaId);
+    });
+    var q = paramsFromForm();
+    q.set("fila", filaId);
+    htmx.ajax("GET", analiseUrl + "?" + q.toString(), {
+      target: "#analise-fila-container",
+      swap: "innerHTML",
+      indicator: "#dash-analise-indicator",
+    });
   }
 
   function carregar() {
@@ -362,6 +481,7 @@
     document.querySelectorAll(".dash-v2-chip").forEach(function (btn) {
       btn.classList.toggle("is-on", btn.getAttribute("data-preset") === name);
     });
+    if (window.htmx) htmx.trigger("#dash-filtros", "change");
     scheduleLoad();
   }
 
@@ -397,13 +517,37 @@
     });
   });
 
-  // Filtros: HTMX atualiza KPIs; após swap, recarregamos gráficos via JSON.
+  document.querySelectorAll(".dash-v2-escopo-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setEscopo(btn.getAttribute("data-escopo"));
+    });
+  });
+
   document.body.addEventListener("htmx:afterSwap", function (ev) {
-    if (ev.detail && ev.detail.target && ev.detail.target.id === "dash-kpis") {
-      document.querySelectorAll(".dash-v2-chip").forEach(function (b) { b.classList.remove("is-on"); });
+    var target = ev.detail && ev.detail.target;
+    if (!target) return;
+    if (target.id === "dash-kpis-wrap" || target.id === "dash-kpis") {
+      document.querySelectorAll(".dash-v2-chip").forEach(function (b) {
+        b.classList.remove("is-on");
+      });
       scheduleLoad();
     }
+    if (target.id === "analise-fila-container") {
+      renderAnaliseFromDom();
+      var on = document.querySelector(".dash-v2-fila-card.is-on");
+      if (on) filaAtiva = on.getAttribute("data-fila");
+    }
   });
+
+  document.body.addEventListener("click", function (ev) {
+    var btn = ev.target.closest && ev.target.closest(".dash-v2-fila-card");
+    if (!btn) return;
+    filaAtiva = btn.getAttribute("data-fila");
+    document.querySelectorAll(".dash-v2-fila-card").forEach(function (b) {
+      b.classList.toggle("is-on", b === btn);
+    });
+  });
+
   document.body.addEventListener("dashChartReload", function () {
     scheduleLoad();
   });
@@ -426,8 +570,12 @@
   if (btnPrev) btnPrev.addEventListener("click", function () { equipePage -= 1; paintEquipePage(); });
   if (btnNext) btnNext.addEventListener("click", function () { equipePage += 1; paintEquipePage(); });
 
-  // bootstrap
   if (!elDe.value) elDe.value = root.getAttribute("data-de") || startOfMonth(isoToday());
   if (!elAte.value) elAte.value = root.getAttribute("data-ate") || isoToday();
+  if (elEscopo && !elEscopo.value) {
+    elEscopo.value = root.getAttribute("data-escopo") || "meus";
+  }
+  var wrap = document.getElementById("dash-esp-wrap");
+  if (wrap) wrap.hidden = escopoAtual() !== "global";
   carregar();
 })();

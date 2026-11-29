@@ -1,0 +1,63 @@
+{# Fragmento HTMX — drill-down de uma fila #}
+<section class="dash-v2-analise" id="dash-analise">
+  {{ analise|json_script:"dash-analise-data" }}
+  <header class="dash-v2-analise-h">
+    <div>
+      <p class="dash-v2-eyebrow">Drill-down</p>
+      <h2>Fila: {{ analise.meta.fila_label }}</h2>
+      <p class="help">{{ analise.meta.total }} ticket(s) neste recorte · escopo {{ analise.meta.escopo }}</p>
+    </div>
+  </header>
+
+  <div class="dash-v2-grid dash-v2-grid-2">
+    <article class="dash-v2-card">
+      <div class="dash-v2-card-h">
+        <h3>Top 5 gargalos</h3>
+        <p>Parceiros com mais tickets nesta fila</p>
+      </div>
+      <div class="dash-v2-chart" id="chart-gargalos" role="img" aria-label="Barras horizontais de gargalos"></div>
+    </article>
+    <article class="dash-v2-card">
+      <div class="dash-v2-card-h">
+        <h3>Tipificação</h3>
+        <p>Distribuição por tipo de demanda</p>
+      </div>
+      <div class="dash-v2-chart" id="chart-tipificacao" role="img" aria-label="Rosca de tipificação"></div>
+    </article>
+  </div>
+
+  <article class="dash-v2-card">
+    <div class="dash-v2-card-h">
+      <h3>Envelhecimento (aging)</h3>
+      <p>Há quanto tempo os tickets estão parados nesta aba</p>
+    </div>
+    <div class="dash-v2-table-wrap">
+      <table class="table dash-v2-table" id="dash-aging-table">
+        <thead>
+          <tr>
+            <th>Faixa</th>
+            <th class="num">Tickets</th>
+            <th>Proporção</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% with total=analise.meta.total %}
+          {% for row in analise.aging %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td class="num">{{ row.n }}</td>
+            <td>
+              <div class="dash-v2-aging-bar" aria-hidden="true">
+                <span style="width:{% if total %}{% widthratio row.n total 100 %}{% else %}0{% endif %}%"></span>
+              </div>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="3" class="help">Sem dados nesta fila.</td></tr>
+          {% endfor %}
+          {% endwith %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
