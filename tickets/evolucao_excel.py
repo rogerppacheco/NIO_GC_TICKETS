@@ -241,9 +241,17 @@ def _agg_evolucao(df: pd.DataFrame) -> pd.DataFrame:
 
 def _autofit(worksheet, df: pd.DataFrame, start_col: int = 0, sample: int = 80):
     for idx, col in enumerate(df.columns):
-        series = df[col].astype(str).head(sample)
-        max_len = max([len(str(col))] + [len(v) for v in series.tolist()] + [8])
-        worksheet.set_column(start_col + idx, start_col + idx, min(max_len + 2, 42))
+        widths = [len(str(col)), 8]
+        for v in df[col].head(sample).tolist():
+            if v is None:
+                continue
+            try:
+                if pd.isna(v):
+                    continue
+            except (TypeError, ValueError):
+                pass
+            widths.append(len(str(v)))
+        worksheet.set_column(start_col + idx, start_col + idx, min(max(widths) + 2, 42))
 
 
 def _write_dashboard(
