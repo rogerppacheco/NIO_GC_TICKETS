@@ -563,12 +563,51 @@ def fila_sincronizar_osab(request: HttpRequest) -> HttpResponse:
 
 
 
+def _ticket_duplicado_recente(
+    *,
+    user,
+    tipo: str,
+    parceiro_id: int | None,
+    documento: str = "",
+    janela_segundos: int = 60,
+) -> Ticket | None:
+    """Trava anti-duplo envio: mesmo usuário/tipo/parceiro/CPF nos últimos N segundos."""
+    if not tipo or not parceiro_id:
+        return None
+    desde = timezone.now() - timedelta(seconds=janela_segundos)
+    qs = Ticket.objects.filter(
+        criado_em__gte=desde,
+        tipo=tipo,
+        parceiro_id=parceiro_id,
+    )
+    doc = (documento or "").strip()
+    if doc:
+        qs = qs.filter(documento_cliente__iexact=doc)
+    if tem_acesso_interno(user):
+        qs = qs.filter(atendente=user)
+    return qs.order_by("-criado_em").first()
+
+
 @login_required
 def ticket_criar(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         form = TicketCreateForm(request.POST, request.FILES)
         form.fields["parceiro"].queryset = parceiros_visiveis(request.user).filter(ativo=True)
         if form.is_valid():
+            parceiro = form.cleaned_data.get("parceiro")
+            dup = _ticket_duplicado_recente(
+                user=request.user,
+                tipo=form.cleaned_data.get("tipo") or "",
+                parceiro_id=getattr(parceiro, "pk", None),
+                documento=form.cleaned_data.get("documento_cliente") or "",
+            )
+            if dup:
+                messages.error(
+                    request,
+                    f"Ticket já criado recentemente ({dup.protocolo}). "
+                    "Evite enviar de novo — abra o protocolo existente ou aguarde alguns segundos.",
+                )
+                return redirect("ticket_detalhe", protocolo=dup.protocolo)
             ticket = form.save(commit=False)
             if request.user.is_authenticated:
                 ticket.atendente = request.user
@@ -764,6 +803,19 @@ def abrir_demanda_form(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         form = TicketPublicCreateForm(request.POST, request.FILES)
         if form.is_valid():
+            dup = _ticket_duplicado_recente(
+                user=request.user,
+                tipo=form.cleaned_data.get("tipo") or "",
+                parceiro_id=parceiro.pk,
+                documento=form.cleaned_data.get("documento_cliente") or "",
+            )
+            if dup:
+                messages.error(
+                    request,
+                    f"Ticket já criado recentemente ({dup.protocolo}). "
+                    "Evite enviar de novo — consulte o protocolo existente ou aguarde alguns segundos.",
+                )
+                return redirect("consulta_protocolo", protocolo=dup.protocolo)
             ticket = form.save(commit=False)
             ticket.parceiro = parceiro
             ticket.contato = contato

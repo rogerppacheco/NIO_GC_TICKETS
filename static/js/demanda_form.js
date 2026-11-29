@@ -1,20 +1,212 @@
 (function () {
+  function parseSchema() {
+    const schemaEl = document.getElementById("demanda-schema");
+    if (!schemaEl) return null;
+    try {
+      return JSON.parse(schemaEl.textContent);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function fieldControl(row) {
+    return row.querySelector("input, select, textarea");
+  }
+
+  function initDraft(form) {
+    const key = form.getAttribute("data-demanda-draft-key") || "nio_demanda_draft_v1";
+    let restoring = false;
+
+    function collect() {
+      const data = {};
+      form.querySelectorAll("input, select, textarea").forEach(function (el) {
+        if (!el.name || el.type === "file" || el.type === "hidden" || el.type === "submit" || el.type === "button") {
+          return;
+        }
+        if (el.type === "checkbox" || el.type === "radio") {
+          if (el.checked) data[el.name] = el.value;
+          return;
+        }
+        data[el.name] = el.value;
+      });
+      return data;
+    }
+
+    function save() {
+      if (restoring) return;
+      try {
+        localStorage.setItem(key, JSON.stringify(collect()));
+      } catch (e) {
+        /* quota / private mode */
+      }
+    }
+
+    function restore() {
+      let raw;
+      try {
+        raw = localStorage.getItem(key);
+      } catch (e) {
+        return;
+      }
+      if (!raw) return;
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch (e) {
+        return;
+      }
+      restoring = true;
+      Object.keys(data).forEach(function (name) {
+        const el = form.querySelector('[name="' + name + '"]');
+        if (!el || el.type === "file") return;
+        if (el.type === "checkbox" || el.type === "radio") {
+          const match = form.querySelector('[name="' + name + '"][value="' + data[name] + '"]');
+          if (match) match.checked = true;
+          return;
+        }
+        if (!el.value) el.value = data[name];
+      });
+      restoring = false;
+    }
+
+    function clear() {
+      try {
+        localStorage.removeItem(key);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+
+    restore();
+    form.addEventListener("input", save);
+    form.addEventListener("change", save);
+    return { save: save, clear: clear, restore: restore };
+  }
+
+  function initDropzone(form) {
+    const zone = form.querySelector("[data-dropzone]");
+    const inputHost = form.querySelector(".demanda-file-input-host");
+    const input = inputHost ? inputHost.querySelector('input[type="file"]') : null;
+    const chips = form.querySelector("[data-file-chips]");
+    if (!zone || !input || !chips) return;
+
+    if (!input.multiple) input.multiple = true;
+    let selected = [];
+
+    function fileKey(f) {
+      return f.name + ":" + f.size + ":" + f.lastModified;
+    }
+
+    function commit() {
+      const dt = new DataTransfer();
+      selected.forEach(function (f) {
+        dt.items.add(f);
+      });
+      input.files = dt.files;
+      chips.innerHTML = "";
+      selected.forEach(function (file, index) {
+        const li = document.createElement("li");
+        li.className = "demanda-file-chip";
+        const name = document.createElement("span");
+        name.className = "demanda-file-chip-name";
+        name.textContent = file.name;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "demanda-file-chip-remove";
+        rm.setAttribute("aria-label", "Remover " + file.name);
+        rm.textContent = "×";
+        rm.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          selected.splice(index, 1);
+          commit();
+        });
+        li.appendChild(name);
+        li.appendChild(rm);
+        chips.appendChild(li);
+      });
+      zone.classList.toggle("has-files", selected.length > 0);
+    }
+
+    function mergeFiles(incoming) {
+      const map = new Map(selected.map(function (f) {
+        return [fileKey(f), f];
+      }));
+      Array.from(incoming || []).forEach(function (f) {
+        map.set(fileKey(f), f);
+      });
+      selected = Array.from(map.values());
+      commit();
+    }
+
+    zone.addEventListener("click", function (ev) {
+      if (ev.target.closest(".demanda-file-chip-remove")) return;
+      input.click();
+    });
+
+    zone.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        input.click();
+      }
+    });
+
+    ["dragenter", "dragover"].forEach(function (evt) {
+      zone.addEventListener(evt, function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        zone.classList.add("is-dragover");
+      });
+    });
+
+    ["dragleave", "drop"].forEach(function (evt) {
+      zone.addEventListener(evt, function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        zone.classList.remove("is-dragover");
+      });
+    });
+
+    zone.addEventListener("drop", function (ev) {
+      const dropped = ev.dataTransfer && ev.dataTransfer.files;
+      if (dropped && dropped.length) mergeFiles(dropped);
+    });
+
+    input.addEventListener("change", function () {
+      mergeFiles(input.files);
+    });
+
+    commit();
+  }
+
+  function lockSubmit(form) {
+    const btn = form.querySelector("[data-submit-btn]");
+    if (!btn || btn.disabled) return false;
+    btn.disabled = true;
+    btn.classList.add("is-loading");
+    btn.setAttribute("aria-busy", "true");
+    const label = btn.querySelector(".demanda-submit-label");
+    const spinner = btn.querySelector(".demanda-spinner");
+    if (label) label.textContent = "Criando ticket...";
+    if (spinner) spinner.hidden = false;
+    return true;
+  }
+
   function initDemandaForm(form) {
     if (!form || form.dataset.demandaBound) return;
     form.dataset.demandaBound = "1";
 
-    const schemaEl = document.getElementById("demanda-schema");
-    if (!schemaEl) return;
-    let schema = {};
-    try {
-      schema = JSON.parse(schemaEl.textContent);
-    } catch (e) {
-      return;
-    }
+    const schema = parseSchema();
+    if (!schema) return;
 
     const tipoSelect = form.querySelector('[name="tipo"]');
     const hint = form.querySelector("[data-tipo-hint]");
     const rows = Array.from(form.querySelectorAll("[data-field]"));
+    const detalhesFs = form.querySelector('[data-section="detalhes"]');
+    const draft = initDraft(form);
+    initDropzone(form);
+
+    let submitting = false;
 
     function apply() {
       const tipo = tipoSelect ? tipoSelect.value : "";
@@ -40,10 +232,13 @@
           : "Selecione o tipo da demanda para ver só os campos necessários.";
       }
 
+      let algumDetalhe = false;
+
       rows.forEach(function (row) {
         const name = row.getAttribute("data-field");
         if (name === "tipo" || name === "parceiro") {
           row.hidden = false;
+          row.classList.add("demanda-field--visible");
           return;
         }
         let show = !!tipo && allowed.has(name);
@@ -56,7 +251,18 @@
           const trigger = form.querySelector('[name="' + regra.campo + '"]');
           show = !!(trigger && trigger.value === regra.valor);
         }
+
+        const wasHidden = row.hidden;
         row.hidden = !show;
+        row.classList.toggle("demanda-field--visible", show);
+        if (show && wasHidden) {
+          row.classList.remove("demanda-field--anim");
+          void row.offsetWidth;
+          row.classList.add("demanda-field--anim");
+        }
+
+        if (show && name !== "evidencias") algumDetalhe = true;
+
         const label = row.querySelector("label");
         if (label && show) {
           if (!label.getAttribute("data-base-label")) {
@@ -70,10 +276,49 @@
             (name === "descricao" && cfg && cfg.descricao_se && show);
           label.textContent = req ? base + " *" : base;
         }
+
+        const control = fieldControl(row);
+        if (control) {
+          control.disabled = !show;
+        }
       });
+
+      if (detalhesFs) {
+        detalhesFs.hidden = !algumDetalhe;
+        detalhesFs.classList.toggle("demanda-fieldset--visible", algumDetalhe);
+      }
     }
 
     form.addEventListener("change", apply);
+    form.addEventListener("input", function (ev) {
+      const t = ev.target;
+      if (t && (t.name === "tipo" || (schema[tipoSelect && tipoSelect.value] || {}).visivel_se)) {
+        /* visibility may depend on sibling selects */
+      }
+    });
+
+    form.addEventListener("submit", function (ev) {
+      if (submitting) {
+        ev.preventDefault();
+        return;
+      }
+      if (!form.checkValidity()) {
+        return;
+      }
+      submitting = true;
+      if (!lockSubmit(form)) {
+        ev.preventDefault();
+        return;
+      }
+      draft.clear();
+      form.querySelectorAll("[data-field]").forEach(function (row) {
+        if (row.hidden) {
+          const control = fieldControl(row);
+          if (control && control.type !== "file") control.disabled = true;
+        }
+      });
+    });
+
     apply();
   }
 

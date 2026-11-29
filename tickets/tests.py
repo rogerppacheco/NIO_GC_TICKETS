@@ -3744,3 +3744,90 @@ class AvaliacaoReincidenteTests(TestCase):
         self.ticket.refresh_from_db()
         self.assertIsNone(self.ticket.avaliacao_retorno)
 
+
+@override_settings(STORAGES=STORAGES_TESTE)
+class TicketCriacaoAntiDuplicataTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_superuser("dup_admin", "dup@x.com", "x")
+        PerfilStaff.objects.create(user=self.user, papel=PerfilStaff.Papel.GESTOR)
+        self.pdv = Parceiro.objects.create(codigo_pdv="DUP01", nome="PDV Duplicata")
+        self.client.force_login(self.user)
+
+    def _payload(self, **extra):
+        data = {
+            "parceiro": str(self.pdv.pk),
+            "tipo": TipoDemanda.OUTROS,
+            "documento_cliente": "12345678901",
+            "descricao": "Suporte geral de teste",
+        }
+        data.update(extra)
+        return data
+
+    def test_helper_detecta_ticket_recente(self):
+        from tickets.views import _ticket_duplicado_recente
+
+        Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.OUTROS,
+            documento_cliente="12345678901",
+            descricao="primeiro",
+            atendente=self.user,
+        )
+        dup = _ticket_duplicado_recente(
+            user=self.user,
+            tipo=TipoDemanda.OUTROS,
+            parceiro_id=self.pdv.pk,
+            documento="12345678901",
+        )
+        self.assertIsNotNone(dup)
+
+    def test_helper_ignora_fora_da_janela(self):
+        from tickets.views import _ticket_duplicado_recente
+
+        antigo = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.OUTROS,
+            documento_cliente="12345678901",
+            descricao="antigo",
+            atendente=self.user,
+        )
+        Ticket.objects.filter(pk=antigo.pk).update(
+            criado_em=timezone.now() - timedelta(seconds=120)
+        )
+        dup = _ticket_duplicado_recente(
+            user=self.user,
+            tipo=TipoDemanda.OUTROS,
+            parceiro_id=self.pdv.pk,
+            documento="12345678901",
+        )
+        self.assertIsNone(dup)
+
+    def test_post_duplicado_redireciona_para_ticket_existente(self):
+        from unittest.mock import patch
+
+        existente = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.OUTROS,
+            documento_cliente="12345678901",
+            descricao="já criado",
+            atendente=self.user,
+        )
+        antes = Ticket.objects.count()
+        with patch("tickets.views.notificar_demanda_com_anexo"), \
+             patch("tickets.views.notificar_mascaras_por_email", return_value=0), \
+             patch("tickets.views.notificar_mascaras_por_whatsapp", return_value=0):
+            r = self.client.post(reverse("ticket_criar"), self._payload())
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.url, reverse("ticket_detalhe", args=[existente.protocolo]))
+        self.assertEqual(Ticket.objects.count(), antes)
+
+    def test_formulario_traz_dropzone_e_botao_enterprise(self):
+        r = self.client.get(reverse("ticket_criar"))
+        self.assertEqual(r.status_code, 200)
+        corpo = r.content.decode("utf-8")
+        self.assertIn("data-dropzone", corpo)
+        self.assertIn("data-submit-btn", corpo)
+        self.assertIn("demanda-form-enterprise", corpo)
+        self.assertIn("nio_demanda_draft_v1", corpo)
+
