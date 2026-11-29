@@ -1,0 +1,35 @@
+{% if historico_arquivos %}
+<section class="hist-arq-timeline" aria-label="Histórico de arquivos">
+  <h3 class="hist-arq-title">Histórico de arquivos</h3>
+  <ol class="hist-arq-list">
+    {% for h in historico_arquivos %}
+    <li class="hist-arq-item hist-arq-{{ h.acao|lower }}">
+      <div class="hist-arq-dot" aria-hidden="true"></div>
+      <div class="hist-arq-body">
+        <p class="hist-arq-texto">
+          {% if h.acao == "CRIADO" %}
+            Arquivo <strong>{{ h.nome_arquivo }}</strong> adicionado
+          {% elif h.acao == "ATUALIZADO" %}
+            Arquivo <strong>{{ h.nome_arquivo }}</strong> substituído
+            {% if h.nome_arquivo_novo %} por <strong>{{ h.nome_arquivo_novo }}</strong>{% endif %}
+          {% elif h.acao == "DELETADO" %}
+            Arquivo <strong>{{ h.nome_arquivo }}</strong> removido
+          {% else %}
+            {{ h.get_acao_display }} · <strong>{{ h.nome_arquivo }}</strong>
+          {% endif %}
+          {% if h.usuario %}
+            por {{ h.usuario.get_full_name|default:h.usuario.get_username }}
+          {% else %}
+            pelo sistema
+          {% endif %}
+          em {{ h.data_acao|date:"d/m/Y H:i" }}.
+        </p>
+        {% if h.url_ou_caminho %}
+          <a class="hist-arq-download" href="{% url 'historico_arquivo_baixar' h.pk %}">Baixar versão antiga</a>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}

@@ -2427,6 +2427,69 @@ button.rota-ag-dot.is-empty { background: #eef1f4; }
 }
 
 /* Kit de marca */
+/* —— Timeline de histórico de arquivos —— */
+.hist-arq-timeline {
+  margin-top: 0.85rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+.hist-arq-title {
+  margin: 0 0 0.55rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hist-arq-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.hist-arq-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: 0.55rem;
+  padding: 0.35rem 0 0.55rem;
+}
+.hist-arq-item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 1rem;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+.hist-arq-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 0.3rem;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 3px rgba(15, 107, 92, 0.12);
+}
+.hist-arq-atualizado .hist-arq-dot { background: #d97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.14); }
+.hist-arq-deletado .hist-arq-dot { background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12); }
+.hist-arq-texto {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.hist-arq-download {
+  display: inline-block;
+  margin-top: 0.15rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--brand);
+}
+.hist-arq-download:hover { text-decoration: underline; }
+
 .kit-busca { margin-bottom: 1.15rem; }
 .thub-hero {
   display: flex;

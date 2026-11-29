@@ -118,6 +118,14 @@ def tradehub_sync(request: HttpRequest) -> JsonResponse:
         resultado = sincronizar(root=Path(settings.TRADEHUB_DIR))
         r2 = _enviar_novos_r2(resultado.get("novos_paths") or [])
         catalogo.invalidar_caches()
+        try:
+            from .arquivo_auditoria import registrar_tradehub_criados
+
+            registrar_tradehub_criados(
+                resultado.get("novos_paths") or [], usuario=request.user
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Falha ao registrar histórico Tradehub")
         msg = (
             f"Catálogo atualizado: {resultado.get('n_files', 0)} arquivo(s), "
             f"{resultado.get('n_novos', 0)} novo(s), "

@@ -60,6 +60,11 @@ urlpatterns = [
     path("fila/sincronizar-osab/", views.fila_sincronizar_osab, name="fila_sincronizar_osab"),
     path("fila/evolucao.xlsx", views.evolucao_excel, name="evolucao_excel"),
     path("tickets/novo/", views.ticket_criar, name="ticket_criar"),
+    path(
+        "historico-arquivos/<int:pk>/baixar/",
+        views.historico_arquivo_baixar,
+        name="historico_arquivo_baixar",
+    ),
     path("tickets/<str:protocolo>/responder/", views.ticket_responder, name="ticket_responder"),
     path("tickets/<str:protocolo>/mascaras.json", views.ticket_mascaras_json, name="ticket_mascaras_json"),
     path("tickets/<str:protocolo>/enviar-mascara/", views.ticket_enviar_mascara_api, name="ticket_enviar_mascara_api"),

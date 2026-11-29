@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model, logout as auth_logout, update_se
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
 from django.db.models import Count, Q, Sum
-from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -69,6 +69,7 @@ from .models import (
     ConfigRespostaTipo,
     ContatoParceiro,
     Encaminhamento,
+    HistoricoArquivo,
     Mascara,
     Mensagem,
     Parceiro,
@@ -1319,6 +1320,7 @@ def ticket_detalhe(request: HttpRequest, protocolo: str) -> HttpResponse:
             "anexo_form": anexo_form,
             "mensagens": ticket.mensagens.select_related("autor"),
             "anexos": ticket.anexos.all(),
+            "historico_arquivos": ticket.historico_arquivos.select_related("usuario")[:40],
             "encaminhamentos": ticket.encaminhamentos.select_related("mascara"),
             "mascaras": mascaras,
             "mascaras_prontas": mascaras_prontas,
@@ -2072,6 +2074,31 @@ def _salvar_anexos(request: HttpRequest, ticket: Ticket) -> None:
             nome_original=f.name,
             enviado_por=request.user if request.user.is_authenticated else None,
         )
+
+
+@login_required
+@require_GET
+def historico_arquivo_baixar(request: HttpRequest, pk: int) -> HttpResponse:
+    """Baixa versão arquivada (soft copy) sem depender do arquivo original."""
+    from django.core.files.storage import default_storage
+    from pathlib import Path
+
+    from .acesso import pode_ver_ticket
+
+    item = get_object_or_404(HistoricoArquivo, pk=pk)
+    if item.ticket_id and not pode_ver_ticket(request.user, item.ticket):
+        raise Http404("Arquivo não encontrado.")
+    if item.origem == HistoricoArquivo.Origem.TRADEHUB:
+        from .tradehub_views import pode_sincronizar_tradehub
+
+        if not (pode_sincronizar_tradehub(request.user) or request.user.is_authenticated):
+            raise Http404("Arquivo não encontrado.")
+    caminho = (item.url_ou_caminho or "").replace("\\", "/").lstrip("/")
+    if not caminho or not default_storage.exists(caminho):
+        raise Http404("Versão histórica indisponível.")
+    nome = item.nome_arquivo or Path(caminho).name
+    handle = default_storage.open(caminho, "rb")
+    return FileResponse(handle, as_attachment=True, filename=nome)
 
 
 def api_buscar_terceiro(request, tt):

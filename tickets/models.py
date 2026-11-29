@@ -4,6 +4,8 @@ import unicodedata
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import Max
@@ -518,6 +520,77 @@ class Anexo(models.Model):
             return self.arquivo.url
         except Exception:
             return ""
+
+
+class HistoricoArquivo(models.Model):
+    """Auditoria/versionamento de arquivos (tickets, repositório, comunicados, Tradehub)."""
+
+    class Acao(models.TextChoices):
+        CRIADO = "CRIADO", "Criado"
+        ATUALIZADO = "ATUALIZADO", "Atualizado"
+        DELETADO = "DELETADO", "Deletado"
+
+    class Origem(models.TextChoices):
+        TICKET = "ticket", "Anexo de ticket"
+        REPOSITORIO = "repositorio", "Repositório"
+        COMUNICADO = "comunicado", "Comunicado"
+        TRADEHUB = "tradehub", "Tradehub"
+
+    content_type = models.ForeignKey(
+        ContentType,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    object_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    content_object = GenericForeignKey("content_type", "object_id")
+    ticket = models.ForeignKey(
+        "Ticket",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="historico_arquivos",
+    )
+    origem = models.CharField(
+        max_length=20, choices=Origem.choices, default=Origem.TICKET, db_index=True
+    )
+    referencia_externa = models.CharField(
+        max_length=500,
+        blank=True,
+        help_text="Caminho lógico fora do ORM (ex.: materiais/... no Tradehub).",
+    )
+    acao = models.CharField(max_length=20, choices=Acao.choices, db_index=True)
+    nome_arquivo = models.CharField(max_length=255)
+    nome_arquivo_novo = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Nome após substituição (ação ATUALIZADO).",
+    )
+    url_ou_caminho = models.CharField(
+        max_length=500,
+        help_text="Caminho arquivado (ou original) para download da versão histórica.",
+    )
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="historico_arquivos",
+    )
+    data_acao = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-data_acao", "-id"]
+        verbose_name = "Histórico de arquivo"
+        verbose_name_plural = "Históricos de arquivos"
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+            models.Index(fields=["origem", "referencia_externa"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_acao_display()} · {self.nome_arquivo} · {self.data_acao:%d/%m/%Y %H:%M}"
 
 
 class Mascara(models.Model):

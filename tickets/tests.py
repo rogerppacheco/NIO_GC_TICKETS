@@ -3833,3 +3833,67 @@ class TicketCriacaoAntiDuplicataTests(TestCase):
         self.assertIn("col-span-6", corpo)
         self.assertIn("nio_demanda_draft_v1", corpo)
 
+
+@override_settings(STORAGES=STORAGES_TESTE)
+class HistoricoArquivoAuditoriaTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user("aud_user", "aud@x.com", "x", first_name="Joao")
+        PerfilStaff.objects.create(user=self.user, papel=PerfilStaff.Papel.ESPECIALISTA)
+        self.pdv = Parceiro.objects.create(codigo_pdv="AUD1", nome="PDV Auditoria")
+        self.ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.OUTROS,
+            descricao="teste auditoria",
+            atendente=self.user,
+        )
+        self.client.force_login(self.user)
+
+    def test_cria_anexo_registra_historico(self):
+        from tickets.models import HistoricoArquivo
+
+        anexo = Anexo.objects.create(
+            ticket=self.ticket,
+            arquivo=SimpleUploadedFile("print.png", b"img", content_type="image/png"),
+            nome_original="print.png",
+            enviado_por=self.user,
+        )
+        h = HistoricoArquivo.objects.filter(ticket=self.ticket, acao=HistoricoArquivo.Acao.CRIADO).first()
+        self.assertIsNotNone(h)
+        self.assertEqual(h.nome_arquivo, "print.png")
+        self.assertEqual(h.content_object, anexo)
+
+    def test_deleta_anexo_arquiva_e_permite_baixar(self):
+        from django.core.files.storage import default_storage
+
+        from tickets.models import HistoricoArquivo
+
+        anexo = Anexo.objects.create(
+            ticket=self.ticket,
+            arquivo=SimpleUploadedFile("velho.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            nome_original="velho.pdf",
+            enviado_por=self.user,
+        )
+        anexo.delete()
+        h = HistoricoArquivo.objects.filter(
+            ticket=self.ticket, acao=HistoricoArquivo.Acao.DELETADO
+        ).first()
+        self.assertIsNotNone(h)
+        self.assertTrue(h.url_ou_caminho)
+        self.assertTrue(default_storage.exists(h.url_ou_caminho))
+        r = self.client.get(reverse("historico_arquivo_baixar", args=[h.pk]))
+        self.assertEqual(r.status_code, 200)
+
+    def test_timeline_no_detalhe_do_ticket(self):
+        Anexo.objects.create(
+            ticket=self.ticket,
+            arquivo=SimpleUploadedFile("evidencia.jpg", b"xxx", content_type="image/jpeg"),
+            nome_original="evidencia.jpg",
+            enviado_por=self.user,
+        )
+        r = self.client.get(reverse("ticket_detalhe", args=[self.ticket.protocolo]))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Histórico de arquivos")
+        self.assertContains(r, "evidencia.jpg")
+        self.assertContains(r, "Baixar versão antiga")
+
