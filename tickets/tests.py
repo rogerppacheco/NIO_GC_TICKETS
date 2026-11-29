@@ -3987,3 +3987,28 @@ class RevisaoDescricaoIATests(TestCase):
         self.assertContains(r, "data-descricao-toggle")
         self.assertContains(r, "Cliente sem sinal. ONU vermelha")
 
+    def test_backfill_enfileira_apenas_sem_limpa(self):
+        from unittest.mock import patch
+
+        from tickets.tasks import backfill_revisao_descricoes
+
+        revisado = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.OUTROS,
+            descricao="ja revisado",
+            descricao_limpa="Já revisado.",
+            atendente=self.user,
+        )
+        dry = backfill_revisao_descricoes.run(dry_run=True)
+        self.assertTrue(dry["ok"])
+        self.assertGreaterEqual(dry["pendentes"], 1)
+
+        with patch("tickets.tasks.revisar_descricao_ticket.apply_async") as apply_async:
+            resultado = backfill_revisao_descricoes.run(delay_seconds=1.5, limit=10)
+        self.assertTrue(resultado["ok"])
+        self.assertGreaterEqual(resultado["enfileirados"], 1)
+        ids_enfileirados = [c.kwargs["args"][0] for c in apply_async.call_args_list]
+        self.assertIn(self.ticket.pk, ids_enfileirados)
+        self.assertNotIn(revisado.pk, ids_enfileirados)
+        self.assertEqual(apply_async.call_args_list[0].kwargs.get("countdown"), 0)
+

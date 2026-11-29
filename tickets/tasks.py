@@ -176,6 +176,74 @@ def enfileirar_notificacoes_ticket_criado(ticket_id: int, ator_id: int | None = 
     return notificar_ticket_criado.delay(ticket_id, ator_id)
 
 
+def _queryset_tickets_sem_descricao_limpa(*, only_open: bool = False):
+    """Tickets com texto livre ainda sem revisão da IA."""
+    from django.db.models import Q
+
+    from .models import StatusTicket, Ticket
+
+    qs = (
+        Ticket.objects.exclude(descricao="")
+        .filter(Q(descricao_limpa__isnull=True) | Q(descricao_limpa=""))
+        .order_by("id")
+    )
+    if only_open:
+        qs = qs.filter(status__in=[StatusTicket.NOVO, StatusTicket.EM_ANALISE])
+    return qs
+
+
+@shared_task(
+    bind=True,
+    name="tickets.backfill_revisao_descricoes",
+    soft_time_limit=300,
+    time_limit=360,
+)
+def backfill_revisao_descricoes(
+    self,
+    limit: int | None = None,
+    delay_seconds: float = 1.5,
+    only_open: bool = False,
+    dry_run: bool = False,
+) -> dict:
+    """
+    Enfileira revisão Gemini em lote para tickets sem descricao_limpa.
+
+    Usa countdown escalonado para respeitar a cota gratuita da API.
+    """
+    qs = _queryset_tickets_sem_descricao_limpa(only_open=only_open)
+    total_pendente = qs.count()
+    if dry_run:
+        resultado = {
+            "ok": True,
+            "dry_run": True,
+            "pendentes": total_pendente,
+            "limit": limit,
+            "only_open": only_open,
+        }
+        logger.info("backfill_revisao_descricoes dry_run %s", resultado)
+        return resultado
+
+    delay = max(0.0, float(delay_seconds or 0))
+    enfileirados = 0
+    for tid in qs.values_list("id", flat=True).iterator(chunk_size=500):
+        if limit is not None and enfileirados >= int(limit):
+            break
+        countdown = int(enfileirados * delay) if delay else 0
+        revisar_descricao_ticket.apply_async(args=[tid], countdown=countdown)
+        enfileirados += 1
+
+    resultado = {
+        "ok": True,
+        "enfileirados": enfileirados,
+        "pendentes_antes": total_pendente,
+        "delay_seconds": delay,
+        "only_open": only_open,
+        "limit": limit,
+    }
+    logger.info("backfill_revisao_descricoes %s", resultado)
+    return resultado
+
+
 def _jids_gerencia_do_ticket(ticket) -> list[tuple[str, str]]:
     """WhatsApps da gerência responsável (mesmo recorte do especialista do PDV)."""
     from gestao.messaging.envio import whatsapp_do_usuario
