@@ -77,6 +77,7 @@ from .models import (
     Ticket,
     TipoDemanda,
 )
+from .dashboard_analytics import montar_dashboard
 from .evolucao import montar_relatorio_evolucao
 from .evolucao_excel import resposta_excel_evolucao
 from .services import (
@@ -1727,6 +1728,13 @@ def _periodo_dashboard(request: HttpRequest, hoje: date) -> tuple[str, date | No
             periodo = "mes"
         de, ate = presets[periodo]
     return periodo, de, ate
+
+
+@login_required
+@require_GET
+def dashboard_dados(request: HttpRequest) -> JsonResponse:
+    """API JSON do dashboard gerencial (filtros + KPIs + séries)."""
+    return JsonResponse(montar_dashboard(request.user, request.GET))
 
 
 @login_required

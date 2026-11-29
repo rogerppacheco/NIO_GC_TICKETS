@@ -24,6 +24,7 @@ from .models import (
     Mensagem,
     Parceiro,
     PerfilStaff,
+    Prioridade,
     Recorrencia,
     StatusTicket,
     Ticket,
@@ -703,6 +704,107 @@ class FormatacaoDuracaoTests(SimpleTestCase):
         self.assertEqual(formatar_duracao(8), "8s")
         self.assertEqual(formatar_duracao(90), "1min 30s")
         self.assertEqual(formatar_duracao(3600), "1h 00min")
+
+
+class DashboardAnalyticsApiTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.gestor = User.objects.create_superuser("dash_gestor", "dg@x.com", "x")
+        self.spec = User.objects.create_user(
+            "dash_ana", "da@x.com", "x", is_staff=True, first_name="Ana"
+        )
+        PerfilStaff.objects.create(user=self.gestor, papel=PerfilStaff.Papel.GESTOR)
+        PerfilStaff.objects.create(user=self.spec, papel=PerfilStaff.Papel.ESPECIALISTA)
+        self.pdv_ana = Parceiro.objects.create(
+            codigo_pdv="D100", nome="PDV Ana Dash", especialista=self.spec
+        )
+        self.pdv_outro = Parceiro.objects.create(
+            codigo_pdv="D200", nome="PDV Outro Dash"
+        )
+        self.t1 = Ticket.objects.create(
+            parceiro=self.pdv_ana,
+            tipo=TipoDemanda.RESET_SENHA,
+            status=StatusTicket.NOVO,
+            prioridade=Prioridade.ALTA,
+            tempo_retorno_segundos=120,
+        )
+        self.t2 = Ticket.objects.create(
+            parceiro=self.pdv_ana,
+            tipo=TipoDemanda.STATUS_PEDIDO,
+            status=StatusTicket.RESOLVIDO,
+            prioridade=Prioridade.NORMAL,
+            reincidente=True,
+            tempo_retorno_segundos=60,
+        )
+        self.t3 = Ticket.objects.create(
+            parceiro=self.pdv_outro,
+            tipo=TipoDemanda.RESET_SENHA,
+            status=StatusTicket.EM_ANALISE,
+        )
+
+    def test_dashboard_dados_json_basico(self):
+        self.client.force_login(self.gestor)
+        hoje = timezone.localdate()
+        r = self.client.get(
+            reverse("dashboard_dados"),
+            {"de": hoje.replace(day=1).isoformat(), "ate": hoje.isoformat()},
+        )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        for chave in (
+            "meta",
+            "opcoes",
+            "kpis",
+            "por_status",
+            "top_parceiros",
+            "evolucao",
+            "tipo_prioridade",
+            "equipe",
+        ):
+            self.assertIn(chave, data)
+        self.assertEqual(data["kpis"]["total"], 3)
+        self.assertEqual(data["kpis"]["pendentes"], 2)
+        self.assertEqual(data["kpis"]["taxa_reincidencia_pct"], 33.3)
+        self.assertEqual(data["meta"]["granularidade"], "dia")
+        self.assertTrue(data["evolucao"])
+        self.assertTrue(any(p["n"] > 0 for p in data["top_parceiros"]))
+        self.assertTrue(data["tipo_prioridade"])
+        self.assertTrue(data["equipe"])
+        self.assertTrue(data["opcoes"]["parceiros"])
+        self.assertTrue(data["opcoes"]["especialistas"])
+        self.assertTrue(data["opcoes"]["status"])
+
+    def test_dashboard_dados_filtra_status(self):
+        self.client.force_login(self.gestor)
+        hoje = timezone.localdate()
+        r = self.client.get(
+            reverse("dashboard_dados"),
+            {
+                "de": hoje.replace(day=1).isoformat(),
+                "ate": hoje.isoformat(),
+                "status": StatusTicket.NOVO,
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["kpis"]["total"], 1)
+        self.assertEqual(data["meta"]["filtros"]["status"], StatusTicket.NOVO)
+
+    def test_dashboard_dados_escopo_especialista(self):
+        self.client.force_login(self.spec)
+        hoje = timezone.localdate()
+        r = self.client.get(
+            reverse("dashboard_dados"),
+            {"de": hoje.replace(day=1).isoformat(), "ate": hoje.isoformat()},
+        )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        # só tickets do PDV Ana
+        self.assertEqual(data["kpis"]["total"], 2)
+        self.assertEqual(data["opcoes"]["especialistas"], [])
+        ids_parceiro = {p["id"] for p in data["opcoes"]["parceiros"]}
+        self.assertIn(self.pdv_ana.pk, ids_parceiro)
+        self.assertNotIn(self.pdv_outro.pk, ids_parceiro)
 
 
 class EspecialistaAcessoTests(TestCase):
