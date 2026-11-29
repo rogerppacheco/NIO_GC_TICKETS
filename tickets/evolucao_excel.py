@@ -1,56 +1,34 @@
-"""Excel dashboard de evolução mensal (abas analíticas + painel interativo)."""
+"""Exportação executiva de evolução (Dashboard + Base) via pandas/xlsxwriter."""
 from __future__ import annotations
 
-from collections import defaultdict
 from datetime import date, datetime, time
 from io import BytesIO
 from typing import Any
 
+import pandas as pd
 from django.http import HttpResponse
 from django.utils import timezone
-from openpyxl import Workbook
-from openpyxl.chart import BarChart, LineChart, Reference
-from openpyxl.formatting.rule import ColorScaleRule, DataBarRule
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
-from openpyxl.workbook.defined_name import DefinedName
-from openpyxl.worksheet.datavalidation import DataValidation
-from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from .acesso import tem_acesso_interno
-from .evolucao import (
-    _agregar,
-    _qs_sem_duplicados,
-    _rotulo_mes,
-    _tendencia,
-    _variacao_pct,
-)
-from .models import StatusTicket
+from .evolucao import _qs_sem_duplicados, _rotulo_mes
+from .models import StatusTicket, formatar_duracao
 
-BRAND = "0F6B5C"
-BRAND_SOFT = "148F7C"
-HEADER_FILL = PatternFill("solid", fgColor=BRAND)
-HEADER_FONT = Font(color="FFFFFF", bold=True, name="Calibri", size=11)
-TITLE_FONT = Font(color=BRAND, bold=True, name="Calibri", size=18)
-SUBTITLE_FONT = Font(color="334155", name="Calibri", size=11)
-KPI_FILL = PatternFill("solid", fgColor="EEF8F5")
-KPI_BORDER = Border(
-    left=Side(style="thin", color="C9E8DF"),
-    right=Side(style="thin", color="C9E8DF"),
-    top=Side(style="thin", color="C9E8DF"),
-    bottom=Side(style="thin", color="C9E8DF"),
-)
-THIN = Border(
-    left=Side(style="thin", color="E2E8F0"),
-    right=Side(style="thin", color="E2E8F0"),
-    top=Side(style="thin", color="E2E8F0"),
-    bottom=Side(style="thin", color="E2E8F0"),
-)
-TODOS = "(Todos)"
 MESES_JANELA = 6
+BRAND = "#0F6B5C"
+BRAND_SOFT = "#148F7C"
+HEADER_BG = "#15202B"
+KPI_BG = "#EEF8F5"
+KPI_BORDER = "#0F6B5C"
+WARN_BG = "#FEF2F2"
 
-# Nomes sem acento: formulas/tabelas Excel ficam estaveis no openpyxl
-BASE_HEADERS = [
+STATUS_PENDENTES_LABELS = {
+    StatusTicket.NOVO.label,
+    StatusTicket.EM_ANALISE.label,
+    StatusTicket.AGUARDANDO_PARCEIRO.label,
+    StatusTicket.ENCAMINHADO.label,
+}
+
+BASE_COLUMNS = [
     "Protocolo",
     "Tipo",
     "Status",
@@ -66,13 +44,19 @@ BASE_HEADERS = [
     "Avaliacao",
     "Reincidente",
     "TempoRetorno",
+    "TempoRetornoSegundos",
     "Atendente",
     "Resultado",
     "Pedido",
-    "Count",
 ]
 
-COL = {h: i + 1 for i, h in enumerate(BASE_HEADERS)}
+
+def _parse_meses(meses: int | str | None) -> int:
+    try:
+        n = int(meses) if meses is not None else MESES_JANELA
+    except (TypeError, ValueError):
+        n = MESES_JANELA
+    return 12 if n >= 12 else 6
 
 
 def _inicio_janela(hoje: date | None = None, meses: int = MESES_JANELA) -> datetime:
@@ -102,7 +86,7 @@ def _gerencia_user(user) -> str:
 
 
 def _qs_base(user, meses: int = MESES_JANELA):
-    del user  # escopo geral para equipe interna (como aba Geral)
+    del user
     inicio = _inicio_janela(meses=meses)
     return (
         _qs_sem_duplicados()
@@ -117,760 +101,525 @@ def _qs_base(user, meses: int = MESES_JANELA):
     )
 
 
-def _rows_tickets(qs) -> list[list[Any]]:
-    rows = []
+def _dataframe_tickets(qs) -> pd.DataFrame:
+    rows: list[dict[str, Any]] = []
     for t in qs.iterator(chunk_size=500):
         esp = t.parceiro.especialista if t.parceiro_id else None
         criado = timezone.localtime(t.criado_em) if t.criado_em else None
         resolvido = timezone.localtime(t.resolvido_em) if t.resolvido_em else None
         mes_ref = criado.date().replace(day=1) if criado else None
+        segs = t.tempo_retorno_segundos
         rows.append(
-            [
-                t.protocolo,
-                t.get_tipo_display(),
-                t.get_status_display(),
-                t.get_prioridade_display(),
-                t.parceiro.codigo_pdv if t.parceiro_id else "",
-                t.parceiro.nome if t.parceiro_id else "",
-                _nome_user(esp),
-                _gerencia_user(esp),
-                criado.strftime("%Y%m") if criado else "",
-                _rotulo_mes(mes_ref) if mes_ref else "",
-                criado.replace(tzinfo=None) if criado else None,
-                resolvido.replace(tzinfo=None) if resolvido else None,
-                t.avaliacao_retorno if t.avaliacao_retorno is not None else "",
-                "Sim" if t.reincidente else "Não",
-                t.tempo_retorno_tratamento or "",
-                _nome_user(t.atendente),
-                t.resultado_status or "",
-                t.pedido or "",
-                1,
-            ]
-        )
-    return rows
-
-
-def _style_header(ws, row: int = 1, cols: int | None = None):
-    cols = cols or ws.max_column
-    for c in range(1, cols + 1):
-        cell = ws.cell(row, c)
-        cell.fill = HEADER_FILL
-        cell.font = HEADER_FONT
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-
-
-def _autosize(ws, min_w=10, max_w=36, sample=80):
-    for col in range(1, ws.max_column + 1):
-        letter = get_column_letter(col)
-        width = min_w
-        for row in range(1, min(ws.max_row, sample) + 1):
-            val = ws.cell(row, col).value
-            if val is None:
-                continue
-            width = max(width, min(max_w, len(str(val)) + 2))
-        ws.column_dimensions[letter].width = width
-
-
-def _add_table(ws, name: str, ref: str):
-    table = Table(displayName=name, ref=ref)
-    table.tableStyleInfo = TableStyleInfo(
-        name="TableStyleMedium2",
-        showFirstColumn=False,
-        showLastColumn=False,
-        showRowStripes=True,
-        showColumnStripes=False,
-    )
-    ws.add_table(table)
-    return table
-
-
-def _fill_list_sheet(ws, title: str, headers: list[str], rows: list[list[Any]], table_name: str):
-    ws["A1"] = title
-    ws["A1"].font = TITLE_FONT
-    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=min(6, len(headers)))
-    for i, h in enumerate(headers, 1):
-        ws.cell(3, i, h)
-    _style_header(ws, 3, len(headers))
-    for r_i, row in enumerate(rows, 4):
-        for c_i, val in enumerate(row, 1):
-            cell = ws.cell(r_i, c_i, val)
-            cell.border = THIN
-            if isinstance(val, datetime):
-                cell.number_format = "DD/MM/YYYY HH:MM"
-            elif isinstance(val, float):
-                cell.number_format = "0.0"
-    last = max(4, 3 + len(rows))  # tabela precisa de cabecalho + 1 linha
-    if not rows:
-        for c in range(1, len(headers) + 1):
-            ws.cell(4, c, "")
-    _add_table(ws, table_name, f"A3:{get_column_letter(len(headers))}{last}")
-    # NAO definir ws.auto_filter: a Table ja inclui AutoFiltro.
-    # Duplicar os dois faz o Excel pedir reparo do arquivo.
-    ws.freeze_panes = "A4"
-    _autosize(ws)
-
-
-def _sheet_capa(wb, *, gerado_em, periodo_label, n_tickets, usuario_nome):
-    ws = wb.active
-    ws.title = "Capa"
-    ws["B2"] = "NIO · Dashboard de Evolução"
-    ws["B2"].font = TITLE_FONT
-    ws["B3"] = "Relatório analítico interativo de tickets"
-    ws["B3"].font = SUBTITLE_FONT
-
-    infos = [
-        ("Gerado em", gerado_em.strftime("%d/%m/%Y %H:%M")),
-        ("Gerado por", usuario_nome),
-        ("Período", periodo_label),
-        ("Tickets na Base", n_tickets),
-        ("Exclusões", "Cancelados com resultado DUPLICADO"),
-        ("Escopo", "Geral (plataforma) — equipe interna"),
-    ]
-    ws["B5"] = "Metadados"
-    ws["B5"].font = Font(bold=True, color=BRAND, size=13)
-    for i, (k, v) in enumerate(infos, 6):
-        ws.cell(i, 2, k).font = Font(bold=True)
-        ws.cell(i, 3, v)
-
-    ws["B13"] = "Como usar"
-    ws["B13"].font = Font(bold=True, color=BRAND, size=13)
-    dicas = [
-        "1. Aba Painel: use os dropdowns (Gerência / Especialista / Parceiro / Tipo) — os KPIs recalculam sozinhos.",
-        "2. Aba Base: filtre livremente com AutoFiltro da tabela (visão livre linha a linha).",
-        "3. Abas Por especialista / Por parceiro / Por tipo / Por status: rankings e tendências prontos.",
-        "4. Evolução mensal: matriz tipo × mês com gráfico.",
-        "5. Insights: alertas automáticos de alta, queda e outliers.",
-        "Dica: no Excel 365 os filtros da Base e os seletores do Painel funcionam sem macros.",
-    ]
-    for i, txt in enumerate(dicas, 14):
-        ws.cell(i, 2, txt)
-        ws.merge_cells(start_row=i, start_column=2, end_row=i, end_column=8)
-
-    ws.column_dimensions["B"].width = 22
-    ws.column_dimensions["C"].width = 55
-    for col in range(4, 9):
-        ws.column_dimensions[get_column_letter(col)].width = 14
-
-
-def _sheet_base(wb, rows: list[list[Any]]):
-    ws = wb.create_sheet("Base")
-    for i, h in enumerate(BASE_HEADERS, 1):
-        ws.cell(1, i, h)
-    _style_header(ws, 1, len(BASE_HEADERS))
-    for r_i, row in enumerate(rows, 2):
-        for c_i, val in enumerate(row, 1):
-            cell = ws.cell(r_i, c_i, val)
-            if isinstance(val, datetime):
-                cell.number_format = "DD/MM/YYYY HH:MM"
-    last = max(1, 1 + len(rows))
-    if rows:
-        _add_table(ws, "tblBase", f"A1:{get_column_letter(len(BASE_HEADERS))}{last}")
-    else:
-        # linha vazia para a tabela existir
-        for c in range(1, len(BASE_HEADERS) + 1):
-            ws.cell(2, c, "" if c < len(BASE_HEADERS) else 0)
-        _add_table(ws, "tblBase", f"A1:{get_column_letter(len(BASE_HEADERS))}2")
-    ws.freeze_panes = "A2"
-    _autosize(ws, max_w=28)
-    # esconde coluna Count (última) — usada só por fórmulas
-    ws.column_dimensions[get_column_letter(len(BASE_HEADERS))].hidden = True
-    return ws
-
-
-def _unique_sorted(values: set[str]) -> list[str]:
-    return [TODOS] + sorted(v for v in values if v and v != "—")
-
-
-def _sheet_listas(wb, rows: list[list[Any]]) -> dict[str, str]:
-    """Listas ocultas + nomes definidos para dropdowns (evita reparo do Excel)."""
-    ws = wb.create_sheet("_Listas")
-    idx = {h: i for i, h in enumerate(BASE_HEADERS)}
-    gerencias, especialistas, parceiros, tipos = set(), set(), set(), set()
-    for row in rows:
-        gerencias.add(str(row[idx["Gerencia"]] or "—"))
-        especialistas.add(str(row[idx["Especialista"]] or "—"))
-        parceiros.add(str(row[idx["Parceiro"]] or "—"))
-        tipos.add(str(row[idx["Tipo"]] or "—"))
-
-    lists = {
-        "A": ("ListaGerencia", _unique_sorted(gerencias)),
-        "B": ("ListaEspecialista", _unique_sorted(especialistas)),
-        "C": ("ListaParceiro", _unique_sorted(parceiros)),
-        "D": ("ListaTipo", _unique_sorted(tipos)),
-    }
-    ws["A1"], ws["B1"], ws["C1"], ws["D1"] = "Gerencia", "Especialista", "Parceiro", "Tipo"
-    for col, (nome, values) in lists.items():
-        for i, v in enumerate(values, 2):
-            ws[f"{col}{i}"] = v
-        last = max(2, 1 + len(values))
-        wb.defined_names.add(
-            DefinedName(name=nome, attr_text=f"_Listas!${col}$2:${col}${last}")
-        )
-    return {
-        "gerencia": "=ListaGerencia",
-        "especialista": "=ListaEspecialista",
-        "parceiro": "=ListaParceiro",
-        "tipo": "=ListaTipo",
-    }
-
-
-def _mask_filtros(last_row: int) -> str:
-    """Mascara SUMPRODUCT com ranges da aba Base (sem structured ref)."""
-    g = get_column_letter(COL["Gerencia"])
-    e = get_column_letter(COL["Especialista"])
-    p = get_column_letter(COL["Parceiro"])
-    t = get_column_letter(COL["Tipo"])
-    return (
-        f'(((Base!${g}$2:${g}${last_row}=Painel!$C$6)+(Painel!$C$6="{TODOS}"))>0)*'
-        f'(((Base!${e}$2:${e}${last_row}=Painel!$C$7)+(Painel!$C$7="{TODOS}"))>0)*'
-        f'(((Base!${p}$2:${p}${last_row}=Painel!$C$8)+(Painel!$C$8="{TODOS}"))>0)*'
-        f'(((Base!${t}$2:${t}${last_row}=Painel!$C$9)+(Painel!$C$9="{TODOS}"))>0)'
-    )
-
-
-def _sheet_painel(wb, rows: list[list[Any]], list_refs: dict[str, str], serie_total: list[dict]):
-    ws = wb.create_sheet("Painel", 1)
-    last_row = max(2, 1 + len(rows))
-    count_col = get_column_letter(COL["Count"])
-    mask = _mask_filtros(last_row)
-
-    ws["B2"] = "Painel interativo"
-    ws["B2"].font = TITLE_FONT
-    ws["B3"] = "Selecione os filtros — os indicadores atualizam automaticamente"
-    ws["B3"].font = SUBTITLE_FONT
-
-    ws["B5"] = "Filtros"
-    ws["B5"].font = Font(bold=True, color=BRAND, size=13)
-    labels = [
-        ("B6", "Gerencia", "C6", "gerencia"),
-        ("B7", "Especialista", "C7", "especialista"),
-        ("B8", "Parceiro", "C8", "parceiro"),
-        ("B9", "Tipo", "C9", "tipo"),
-    ]
-    for bl, label, cl, key in labels:
-        ws[bl] = label
-        ws[bl].font = Font(bold=True)
-        ws[cl] = TODOS
-        ws[cl].fill = PatternFill("solid", fgColor="FFF7ED")
-        ws[cl].border = KPI_BORDER
-        dv = DataValidation(
-            type="list",
-            formula1=list_refs[key],
-            allow_blank=False,
-            showDropDown=False,
-        )
-        dv.error = "Escolha um valor da lista"
-        dv.errorTitle = "Filtro"
-        ws.add_data_validation(dv)
-        dv.add(ws[cl])
-
-    ws["B11"] = "Indicadores (respeitam os filtros)"
-    ws["B11"].font = Font(bold=True, color=BRAND, size=13)
-    re_col = get_column_letter(COL["Reincidente"])
-    av_col = get_column_letter(COL["Avaliacao"])
-    st_col = get_column_letter(COL["Status"])
-    kpi_defs = [
-        (
-            "B12",
-            "C12",
-            "Tickets filtrados",
-            f"=SUMPRODUCT(({mask})*(Base!${count_col}$2:${count_col}${last_row}))",
-        ),
-        (
-            "E12",
-            "F12",
-            "Reincidentes",
-            (
-                f"=SUMPRODUCT(({mask})*"
-                f'(Base!${re_col}$2:${re_col}${last_row}="Sim")*'
-                f"(Base!${count_col}$2:${count_col}${last_row}))"
-            ),
-        ),
-        (
-            "B14",
-            "C14",
-            "Com avaliacao",
-            (
-                f"=SUMPRODUCT(({mask})*"
-                f'(Base!${av_col}$2:${av_col}${last_row}<>"")*'
-                f"(Base!${count_col}$2:${count_col}${last_row}))"
-            ),
-        ),
-        (
-            "E14",
-            "F14",
-            "Resolvidos",
-            (
-                f"=SUMPRODUCT(({mask})*"
-                f'((Base!${st_col}$2:${st_col}${last_row}="Resolvido")+'
-                f'(Base!${st_col}$2:${st_col}${last_row}="Fechado"))*'
-                f"(Base!${count_col}$2:${count_col}${last_row}))"
-            ),
-        ),
-    ]
-    for lab_cell, val_cell, label, formula in kpi_defs:
-        ws[lab_cell] = label
-        ws[lab_cell].font = Font(size=9, color="64748B", bold=True)
-        ws[val_cell] = formula
-        ws[val_cell].font = Font(size=18, bold=True, color=BRAND)
-        ws[val_cell].fill = KPI_FILL
-        ws[val_cell].border = KPI_BORDER
-
-    ws["B17"] = "Evolucao mensal (escopo geral da Base)"
-    ws["B17"].font = Font(bold=True, color=BRAND, size=13)
-    ws["B18"] = "Mes"
-    ws["C18"] = "Tickets"
-    _style_header(ws, 18, 2)
-    for i, ponto in enumerate(serie_total, 19):
-        ws.cell(i, 2, ponto["mes_label"])
-        ws.cell(i, 3, ponto["total"])
-    if serie_total:
-        chart = BarChart()
-        chart.type = "col"
-        chart.title = "Tickets por mes"
-        chart.style = 10
-        data = Reference(ws, min_col=3, min_row=18, max_row=18 + len(serie_total))
-        cats = Reference(ws, min_col=2, min_row=19, max_row=18 + len(serie_total))
-        chart.add_data(data, titles_from_data=True)
-        chart.set_categories(cats)
-        chart.shape = 4
-        chart.width = 15
-        chart.height = 8
-        ws.add_chart(chart, "E17")
-
-    mes_col = get_column_letter(COL["MesLabel"])
-    ws["B28"] = "Tickets por mes (com filtros do painel)"
-    ws["B28"].font = Font(bold=True, color=BRAND, size=13)
-    ws["B29"] = "Mes"
-    ws["C29"] = "Tickets"
-    _style_header(ws, 29, 2)
-    for i, ponto in enumerate(serie_total, 30):
-        ws.cell(i, 2, ponto["mes_label"])
-        ws.cell(
-            i,
-            3,
-            (
-                f"=SUMPRODUCT(({mask})*"
-                f"(Base!${mes_col}$2:${mes_col}${last_row}=B{i})*"
-                f"(Base!${count_col}$2:${count_col}${last_row}))"
-            ),
-        )
-
-    ws.column_dimensions["B"].width = 18
-    ws.column_dimensions["C"].width = 28
-    ws.column_dimensions["D"].width = 4
-    ws.column_dimensions["E"].width = 16
-    ws.column_dimensions["F"].width = 14
-
-
-def _agregar_dimensao(rows: list[list[Any]], col_idx: int, meses: list[str]):
-    """Agrega volume por dimensão × mês a partir das rows da Base."""
-    idx_mes = BASE_HEADERS.index("MesLabel")
-    idx_status = BASE_HEADERS.index("Status")
-    idx_tipo = BASE_HEADERS.index("Tipo")
-    por_dim_mes: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    por_dim_status: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    por_dim_tipo: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    totais: dict[str, int] = defaultdict(int)
-
-    for row in rows:
-        dim = str(row[col_idx] or "—")
-        mes = str(row[idx_mes] or "")
-        st = str(row[idx_status] or "")
-        tipo = str(row[idx_tipo] or "")
-        por_dim_mes[dim][mes] += 1
-        por_dim_status[dim][st] += 1
-        por_dim_tipo[dim][tipo] += 1
-        totais[dim] += 1
-
-    ultimo = meses[-1] if meses else ""
-    anterior = meses[-2] if len(meses) >= 2 else ""
-    out = []
-    for dim, total in sorted(totais.items(), key=lambda kv: (-kv[1], kv[0])):
-        serie = [por_dim_mes[dim].get(m, 0) for m in meses]
-        n_u = por_dim_mes[dim].get(ultimo, 0)
-        n_a = por_dim_mes[dim].get(anterior, 0) if anterior else 0
-        tipo_dom = max(por_dim_tipo[dim].items(), key=lambda kv: kv[1])[0] if por_dim_tipo[dim] else "—"
-        out.append(
             {
-                "dim": dim,
-                "total": total,
-                "ultimo": n_u,
-                "anterior": n_a,
-                "variacao_pct": _variacao_pct(n_u, n_a),
-                "tendencia": _tendencia(serie),
-                "tipo_dominante": tipo_dom,
-                "serie": serie,
-                "status": por_dim_status[dim],
+                "Protocolo": t.protocolo or "",
+                "Tipo": t.get_tipo_display() or "",
+                "Status": t.get_status_display() or "",
+                "Prioridade": t.get_prioridade_display() or "",
+                "PDV": t.parceiro.codigo_pdv if t.parceiro_id else "",
+                "Parceiro": t.parceiro.nome if t.parceiro_id else "",
+                "Especialista": _nome_user(esp),
+                "Gerencia": _gerencia_user(esp),
+                "ANOMES": criado.strftime("%Y%m") if criado else "",
+                "MesLabel": _rotulo_mes(mes_ref) if mes_ref else "",
+                "CriadoEm": criado.replace(tzinfo=None) if criado else None,
+                "ResolvidoEm": resolvido.replace(tzinfo=None) if resolvido else None,
+                "Avaliacao": t.avaliacao_retorno if t.avaliacao_retorno is not None else None,
+                "Reincidente": "Sim" if t.reincidente else "Não",
+                "TempoRetorno": formatar_duracao(segs) if segs is not None else "",
+                "TempoRetornoSegundos": int(segs) if segs is not None else None,
+                "Atendente": _nome_user(t.atendente),
+                "Resultado": t.resultado_status or "",
+                "Pedido": t.pedido or "",
             }
         )
-    return out
+    if not rows:
+        return pd.DataFrame(columns=BASE_COLUMNS)
+    return pd.DataFrame(rows, columns=BASE_COLUMNS)
 
 
-def _sheet_evolucao_mensal(wb, agregado: dict[str, Any]):
-    ws = wb.create_sheet("Evolucao mensal")
-    meses = agregado["meses"]
-    headers = ["Tipo", *meses, "Total", "Δ %", "Tendência"]
-    rows = []
-    for linha in agregado["matriz"]:
-        rows.append(
-            [
-                linha["label"],
-                *[c["n"] for c in linha["celulas"]],
-                linha["total"],
-                linha["variacao_pct"] if linha["variacao_pct"] is not None else "—",
-                linha["tendencia"],
-            ]
-        )
-    # totais
-    if meses:
-        tot_row = ["TOTAL"]
-        for i, m in enumerate(meses):
-            tot_row.append(sum(linha["celulas"][i]["n"] for linha in agregado["matriz"]))
-        tot_row.append(agregado["kpis"]["total_periodo"])
-        tot_row.append(agregado["kpis"]["variacao_pct"] if agregado["kpis"]["variacao_pct"] is not None else "—")
-        tot_row.append("")
-        rows.append(tot_row)
-
-    _fill_list_sheet(ws, "Evolução mensal por tipo de demanda", headers, rows, "tblEvolucao")
-
-    # dados do gráfico (série total)
-    start = 4 + len(rows) + 2
-    ws.cell(start, 1, "Mês")
-    ws.cell(start, 2, "Total")
-    _style_header(ws, start, 2)
-    for i, ponto in enumerate(agregado["serie_total"], start + 1):
-        ws.cell(i, 1, ponto["mes_label"])
-        ws.cell(i, 2, ponto["total"])
-    if agregado["serie_total"]:
-        chart = LineChart()
-        chart.title = "Total mensal"
-        chart.style = 10
-        data = Reference(ws, min_col=2, min_row=start, max_row=start + len(agregado["serie_total"]))
-        cats = Reference(ws, min_col=1, min_row=start + 1, max_row=start + len(agregado["serie_total"]))
-        chart.add_data(data, titles_from_data=True)
-        chart.set_categories(cats)
-        chart.width = 16
-        chart.height = 8
-        ws.add_chart(chart, "D" + str(start))
-
-    # color scale na coluna Total
-    if rows:
-        tot_col = len(headers) - 2
-        letter = get_column_letter(tot_col)
-        ws.conditional_formatting.add(
-            f"{letter}4:{letter}{3 + len(rows)}",
-            ColorScaleRule(
-                start_type="min",
-                start_color="E2F5F0",
-                mid_type="percentile",
-                mid_value=50,
-                mid_color="7BC4B2",
-                end_type="max",
-                end_color=BRAND,
-            ),
-        )
+def _kpis_from_df(df: pd.DataFrame) -> dict[str, Any]:
+    total = int(len(df))
+    if total == 0:
+        return {
+            "total": 0,
+            "pendentes": 0,
+            "tempo_medio_label": "—",
+            "reincidentes": 0,
+            "taxa_reincidencia_pct": 0.0,
+        }
+    status = df["Status"].astype(str)
+    pendentes = int(status.isin(STATUS_PENDENTES_LABELS).sum())
+    segs = pd.to_numeric(df["TempoRetornoSegundos"], errors="coerce")
+    media = segs.mean(skipna=True)
+    tempo_int = int(round(media)) if pd.notna(media) else None
+    reincidentes = int((df["Reincidente"].astype(str) == "Sim").sum())
+    taxa = round(100.0 * reincidentes / total, 1) if total else 0.0
+    return {
+        "total": total,
+        "pendentes": pendentes,
+        "tempo_medio_label": formatar_duracao(tempo_int),
+        "reincidentes": reincidentes,
+        "taxa_reincidencia_pct": taxa,
+    }
 
 
-def _sheet_por_especialista(wb, rows: list[list[Any]], meses: list[str]):
-    ws = wb.create_sheet("Por especialista")
-    idx = BASE_HEADERS.index("Especialista")
-    dados = _agregar_dimensao(rows, idx, meses)
-    headers = [
-        "Especialista",
-        "Total período",
-        "Último mês",
-        "Mês anterior",
-        "Δ %",
-        "Tendência",
-        "Tipo dominante",
-        *[f"Vol {m}" for m in meses],
+def _agg_status(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame({"Status": [], "Tickets": []})
+    g = (
+        df.groupby("Status", dropna=False)
+        .size()
+        .reset_index(name="Tickets")
+        .sort_values("Tickets", ascending=False)
+    )
+    g["Status"] = g["Status"].replace("", "—").fillna("—")
+    return g
+
+
+def _agg_parceiros(df: pd.DataFrame, top: int = 10) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame({"Parceiro": [], "Tickets": []})
+    g = (
+        df.groupby("Parceiro", dropna=False)
+        .size()
+        .reset_index(name="Tickets")
+        .sort_values("Tickets", ascending=False)
+        .head(top)
+    )
+    g["Parceiro"] = g["Parceiro"].replace("", "—").fillna("—")
+    return g
+
+
+def _agg_evolucao(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame({"Mes": [], "Tickets": []})
+    # ordem cronológica via ANOMES
+    tmp = df.copy()
+    tmp["ANOMES"] = tmp["ANOMES"].astype(str)
+    tmp["MesLabel"] = tmp["MesLabel"].astype(str)
+    g = (
+        tmp.groupby(["ANOMES", "MesLabel"], dropna=False)
+        .size()
+        .reset_index(name="Tickets")
+        .sort_values("ANOMES")
+    )
+    g = g.rename(columns={"MesLabel": "Mes"})
+    g["Mes"] = g["Mes"].replace("", "—").fillna("—")
+    return g[["Mes", "Tickets"]]
+
+
+def _autofit(worksheet, df: pd.DataFrame, start_col: int = 0, sample: int = 80):
+    for idx, col in enumerate(df.columns):
+        series = df[col].astype(str).head(sample)
+        max_len = max([len(str(col))] + [len(v) for v in series.tolist()] + [8])
+        worksheet.set_column(start_col + idx, start_col + idx, min(max_len + 2, 42))
+
+
+def _write_dashboard(
+    workbook,
+    *,
+    df: pd.DataFrame,
+    kpis: dict[str, Any],
+    periodo_label: str,
+    usuario_nome: str,
+    gerado_em: datetime,
+    janela: int,
+):
+    ws = workbook.add_worksheet("Dashboard")
+    ws.hide_gridlines(2)
+
+    fmt_title = workbook.add_format(
+        {
+            "bold": True,
+            "font_color": "white",
+            "font_size": 18,
+            "font_name": "Calibri",
+            "bg_color": HEADER_BG,
+            "align": "left",
+            "valign": "vcenter",
+        }
+    )
+    fmt_sub = workbook.add_format(
+        {
+            "font_color": "#CBD5E1",
+            "font_size": 10,
+            "font_name": "Calibri",
+            "bg_color": HEADER_BG,
+            "align": "left",
+            "valign": "vcenter",
+        }
+    )
+    fmt_kpi_label = workbook.add_format(
+        {
+            "bold": True,
+            "font_size": 9,
+            "font_color": "#64748B",
+            "font_name": "Calibri",
+            "bg_color": KPI_BG,
+            "align": "left",
+            "valign": "vcenter",
+            "top": 2,
+            "left": 2,
+            "right": 2,
+            "bottom": 0,
+            "top_color": KPI_BORDER,
+            "left_color": KPI_BORDER,
+            "right_color": KPI_BORDER,
+        }
+    )
+    fmt_kpi_value = workbook.add_format(
+        {
+            "bold": True,
+            "font_size": 20,
+            "font_color": BRAND,
+            "font_name": "Calibri",
+            "bg_color": KPI_BG,
+            "align": "left",
+            "valign": "vcenter",
+            "top": 0,
+            "left": 2,
+            "right": 2,
+            "bottom": 2,
+            "left_color": KPI_BORDER,
+            "right_color": KPI_BORDER,
+            "bottom_color": KPI_BORDER,
+        }
+    )
+    fmt_section = workbook.add_format(
+        {
+            "bold": True,
+            "font_size": 12,
+            "font_color": BRAND,
+            "font_name": "Calibri",
+        }
+    )
+    fmt_meta = workbook.add_format(
+        {"font_size": 9, "font_color": "#64748B", "font_name": "Calibri"}
+    )
+    fmt_hdr = workbook.add_format(
+        {
+            "bold": True,
+            "font_color": "white",
+            "bg_color": BRAND,
+            "font_name": "Calibri",
+            "align": "center",
+            "border": 1,
+            "border_color": BRAND_SOFT,
+        }
+    )
+    fmt_cell = workbook.add_format(
+        {"font_name": "Calibri", "border": 1, "border_color": "#E2E8F0"}
+    )
+
+    # Cabecalho
+    ws.merge_range("B2:K3", "NIO · Dashboard Analítico de Tickets", fmt_title)
+    ws.merge_range(
+        "B4:K4",
+        f"Período: {periodo_label}  ·  {janela} meses  ·  Gerado por {usuario_nome} em {gerado_em.strftime('%d/%m/%Y %H:%M')}",
+        fmt_sub,
+    )
+    ws.set_row(1, 22)
+    ws.set_row(2, 22)
+    ws.set_row(3, 18)
+
+    # KPI cards (B6:C7, D6:E7, F6:G7, H6:I7)
+    cards = [
+        ("B6:C6", "B7:C7", "Total de Tickets", str(kpis["total"])),
+        ("D6:E6", "D7:E7", "Pendentes (fila ativa)", str(kpis["pendentes"])),
+        ("F6:G6", "F7:G7", "Tempo Médio de Retorno", str(kpis["tempo_medio_label"] or "—")),
+        ("H6:I6", "H7:I7", "Taxa de Reincidência", f"{kpis['taxa_reincidencia_pct']}%"),
     ]
-    out = []
-    for d in dados:
-        out.append(
-            [
-                d["dim"],
-                d["total"],
-                d["ultimo"],
-                d["anterior"],
-                d["variacao_pct"] if d["variacao_pct"] is not None else "—",
-                d["tendencia"],
-                d["tipo_dominante"],
-                *d["serie"],
-            ]
-        )
-    _fill_list_sheet(ws, "Ranking por especialista", headers, out, "tblEspecialista")
-    if out:
-        ws.conditional_formatting.add(
-            f"B4:B{3 + len(out)}",
-            DataBarRule(
-                start_type="num",
-                start_value=0,
-                end_type="max",
-                color=BRAND_SOFT,
-                showValue=True,
-                minLength=None,
-                maxLength=None,
-            ),
-        )
+    for range_label, range_value, label, value in cards:
+        ws.merge_range(range_label, label, fmt_kpi_label)
+        ws.merge_range(range_value, value, fmt_kpi_value)
+    ws.set_row(5, 18)
+    ws.set_row(6, 32)
+
+    ws.write("B9", "Visões gráficas (alimentadas pela Base de Dados)", fmt_section)
+    ws.write(
+        "B10",
+        "Dica: filtre na aba Base de Dados e use os resumos abaixo como referência visual do período exportado.",
+        fmt_meta,
+    )
+
+    # Tabelas-resumo (alimentam os gráficos) — colunas L+ para não poluir o canvas
+    status_df = _agg_status(df)
+    parc_df = _agg_parceiros(df)
+    evo_df = _agg_evolucao(df)
+
+    # Status @ L2
+    ws.write("L1", "Resumo Status", fmt_section)
+    ws.write_row("L2", ["Status", "Tickets"], fmt_hdr)
+    if status_df.empty:
+        ws.write_row("L3", ["—", 0], fmt_cell)
+        status_rows = 1
+    else:
+        for i, row in enumerate(status_df.itertuples(index=False), start=3):
+            ws.write(i - 1, 11, str(row.Status or "—"), fmt_cell)
+            ws.write_number(i - 1, 12, int(row.Tickets or 0), fmt_cell)
+        status_rows = len(status_df)
+
+    # Parceiros @ L20
+    ws.write("L19", "Top Parceiros", fmt_section)
+    ws.write_row("L20", ["Parceiro", "Tickets"], fmt_hdr)
+    if parc_df.empty:
+        ws.write_row("L21", ["—", 0], fmt_cell)
+        parc_rows = 1
+    else:
+        for i, row in enumerate(parc_df.itertuples(index=False), start=21):
+            ws.write(i - 1, 11, str(row.Parceiro or "—"), fmt_cell)
+            ws.write_number(i - 1, 12, int(row.Tickets or 0), fmt_cell)
+        parc_rows = len(parc_df)
+
+    # Evolução @ O2
+    ws.write("O1", "Evolução Mensal", fmt_section)
+    ws.write_row("O2", ["Mes", "Tickets"], fmt_hdr)
+    if evo_df.empty:
+        ws.write_row("O3", ["—", 0], fmt_cell)
+        evo_rows = 1
+    else:
+        for i, row in enumerate(evo_df.itertuples(index=False), start=3):
+            ws.write(i - 1, 14, str(row.Mes or "—"), fmt_cell)
+            ws.write_number(i - 1, 15, int(row.Tickets or 0), fmt_cell)
+        evo_rows = len(evo_df)
+
+    # Gráfico Rosca — Status
+    doughnut = workbook.add_chart({"type": "doughnut"})
+    doughnut.add_series(
+        {
+            "name": "Tickets por Status",
+            "categories": ["Dashboard", 2, 11, 1 + status_rows, 11],
+            "values": ["Dashboard", 2, 12, 1 + status_rows, 12],
+            "data_labels": {"percentage": True, "category": True},
+        }
+    )
+    doughnut.set_title({"name": "Volume por Fila (Status)"})
+    doughnut.set_style(10)
+    doughnut.set_size({"width": 480, "height": 280})
+    ws.insert_chart("B12", doughnut)
+
+    # Colunas — Top parceiros
+    col_chart = workbook.add_chart({"type": "column"})
+    col_chart.add_series(
+        {
+            "name": "Tickets",
+            "categories": ["Dashboard", 20, 11, 19 + parc_rows, 11],
+            "values": ["Dashboard", 20, 12, 19 + parc_rows, 12],
+            "fill": {"color": BRAND_SOFT},
+            "border": {"color": BRAND},
+            "data_labels": {"value": True},
+        }
+    )
+    col_chart.set_title({"name": "Top Parceiros"})
+    col_chart.set_y_axis({"name": "Tickets", "major_gridlines": {"visible": False}})
+    col_chart.set_legend({"none": True})
+    col_chart.set_style(10)
+    col_chart.set_size({"width": 520, "height": 280})
+    ws.insert_chart("G12", col_chart)
+
+    # Linha — evolução mensal
+    line = workbook.add_chart({"type": "line"})
+    line.add_series(
+        {
+            "name": "Tickets",
+            "categories": ["Dashboard", 2, 14, 1 + evo_rows, 14],
+            "values": ["Dashboard", 2, 15, 1 + evo_rows, 15],
+            "line": {"color": BRAND, "width": 2.25},
+            "marker": {"type": "circle", "size": 7, "border": {"color": BRAND}, "fill": {"color": "white"}},
+            "data_labels": {"value": True},
+        }
+    )
+    line.set_title({"name": "Evolução mensal de tickets"})
+    line.set_y_axis({"name": "Tickets", "major_gridlines": {"visible": True}})
+    line.set_legend({"none": True})
+    line.set_style(10)
+    line.set_size({"width": 900, "height": 280})
+    ws.insert_chart("B28", line)
+
+    # Larguras do canvas
+    ws.set_column("A:A", 2)
+    ws.set_column("B:K", 12)
+    ws.set_column("L:L", 28)
+    ws.set_column("M:M", 10)
+    ws.set_column("N:N", 2)
+    ws.set_column("O:O", 14)
+    ws.set_column("P:P", 10)
+
+    # Esconde a área técnica de dados dos gráficos (colunas L–P) parcialmente:
+    # mantém visível para auditoria; usuário foca no canvas B–K.
+    ws.set_column("L:P", None, None, {"hidden": True})
 
 
-def _sheet_por_parceiro(wb, rows: list[list[Any]], meses: list[str]):
-    ws = wb.create_sheet("Por parceiro")
-    idx_par = BASE_HEADERS.index("Parceiro")
-    idx_pdv = BASE_HEADERS.index("PDV")
-    idx_esp = BASE_HEADERS.index("Especialista")
-    # enriquecer com PDV + especialista
-    meta = {}
-    for row in rows:
-        nome = str(row[idx_par] or "—")
-        if nome not in meta:
-            meta[nome] = (str(row[idx_pdv] or ""), str(row[idx_esp] or "—"))
+def _write_base(workbook, df: pd.DataFrame):
+    ws = workbook.add_worksheet("Base de Dados")
+    header_fmt = workbook.add_format(
+        {
+            "bold": True,
+            "font_color": "white",
+            "bg_color": BRAND,
+            "font_name": "Calibri",
+            "border": 1,
+            "align": "center",
+            "valign": "vcenter",
+        }
+    )
+    cell_fmt = workbook.add_format({"font_name": "Calibri", "border": 1, "border_color": "#E2E8F0"})
+    date_fmt = workbook.add_format(
+        {
+            "font_name": "Calibri",
+            "border": 1,
+            "border_color": "#E2E8F0",
+            "num_format": "dd/mm/yyyy hh:mm",
+        }
+    )
+    num_fmt = workbook.add_format(
+        {
+            "font_name": "Calibri",
+            "border": 1,
+            "border_color": "#E2E8F0",
+            "num_format": "0",
+        }
+    )
 
-    dados = _agregar_dimensao(rows, idx_par, meses)
-    headers = [
-        "Parceiro",
-        "PDV",
-        "Especialista",
-        "Total período",
-        "Último mês",
-        "Δ %",
-        "Tendência",
-        "Tipo dominante",
-    ]
-    out = []
-    for d in dados[:200]:  # top 200 para não explodir
-        pdv, esp = meta.get(d["dim"], ("", "—"))
-        out.append(
-            [
-                d["dim"],
-                pdv,
-                esp,
-                d["total"],
-                d["ultimo"],
-                d["variacao_pct"] if d["variacao_pct"] is not None else "—",
-                d["tendencia"],
-                d["tipo_dominante"],
-            ]
-        )
-    _fill_list_sheet(ws, "Ranking por parceiro (PDV)", headers, out, "tblParceiro")
-    if out:
-        ws.conditional_formatting.add(
-            f"D4:D{3 + len(out)}",
-            DataBarRule(
-                start_type="num",
-                start_value=0,
-                end_type="max",
-                color=BRAND_SOFT,
-                showValue=True,
-                minLength=None,
-                maxLength=None,
-            ),
-        )
+    # Cabeçalhos
+    for c, name in enumerate(BASE_COLUMNS):
+        ws.write(0, c, name, header_fmt)
 
+    n = len(df)
+    if n == 0:
+        # tabela precisa de ao menos 1 linha de dados
+        for c in range(len(BASE_COLUMNS)):
+            ws.write(1, c, "", cell_fmt)
+        last_row = 1
+    else:
+        for r_i, row in enumerate(df.itertuples(index=False), start=1):
+            for c_i, val in enumerate(row):
+                col = BASE_COLUMNS[c_i]
+                if val is None or val == "" or (isinstance(val, float) and pd.isna(val)):
+                    ws.write_blank(r_i, c_i, None, cell_fmt)
+                    continue
+                if pd.isna(val):
+                    ws.write_blank(r_i, c_i, None, cell_fmt)
+                    continue
+                if col in ("CriadoEm", "ResolvidoEm") and isinstance(val, datetime):
+                    ws.write_datetime(r_i, c_i, val, date_fmt)
+                elif col in ("Avaliacao", "TempoRetornoSegundos"):
+                    try:
+                        ws.write_number(r_i, c_i, float(val), num_fmt)
+                    except (TypeError, ValueError):
+                        ws.write(r_i, c_i, str(val), cell_fmt)
+                else:
+                    ws.write(r_i, c_i, val if not isinstance(val, float) else str(val), cell_fmt)
+        last_row = n
 
-def _sheet_por_tipo(wb, agregado: dict[str, Any]):
-    ws = wb.create_sheet("Por tipo")
-    meses = agregado["meses"]
-    headers = [
-        "Tipo",
-        "Total",
-        "Média mensal",
-        "Último mês",
-        "Share último %",
-        "Δ %",
-        "Tendência",
-        "Pico",
-        "Insight",
-        *meses,
-    ]
-    out = []
-    for item in agregado["tipos_detalhe"]:
-        insight = (item.get("insights") or ["—"])[0]
-        out.append(
-            [
-                item["label"],
-                item["total"],
-                item["media_mensal"],
-                item["ultimo"],
-                item["share_ultimo_pct"] if item["share_ultimo_pct"] is not None else "—",
-                item["variacao_pct"] if item["variacao_pct"] is not None else "—",
-                item["tendencia"],
-                f"{item['pico_mes']} ({item['pico_n']})",
-                insight,
-                *[p["n"] for p in item["serie"]],
-            ]
-        )
-    _fill_list_sheet(ws, "Análise por tipo de demanda", headers, out, "tblTipo")
-    ws.column_dimensions["I"].width = 55
+    # Tabela oficial Excel
+    cols = [{"header": h} for h in BASE_COLUMNS]
+    ws.add_table(
+        0,
+        0,
+        last_row,
+        len(BASE_COLUMNS) - 1,
+        {
+            "name": "tblBaseTickets",
+            "style": "TableStyleMedium2",
+            "columns": cols,
+        },
+    )
 
+    ws.freeze_panes(1, 0)
+    _autofit(ws, df if n else pd.DataFrame(columns=BASE_COLUMNS))
 
-def _sheet_por_status(wb, rows: list[list[Any]], meses: list[str]):
-    ws = wb.create_sheet("Por status")
-    idx_st = BASE_HEADERS.index("Status")
-    idx_mes = BASE_HEADERS.index("MesLabel")
-    por = defaultdict(lambda: defaultdict(int))
-    totais = defaultdict(int)
-    for row in rows:
-        st = str(row[idx_st] or "—")
-        mes = str(row[idx_mes] or "")
-        por[st][mes] += 1
-        totais[st] += 1
+    # Formatação condicional: Reincidente = Sim
+    reinc_col = BASE_COLUMNS.index("Reincidente")
+    ws.conditional_format(
+        1,
+        reinc_col,
+        last_row,
+        reinc_col,
+        {
+            "type": "text",
+            "criteria": "containing",
+            "value": "Sim",
+            "format": workbook.add_format({"bg_color": WARN_BG, "font_color": "#991B1B"}),
+        },
+    )
 
-    # ordem operacional
-    ordem = [s.label for s in StatusTicket]
-    statuses = sorted(totais.keys(), key=lambda s: (ordem.index(s) if s in ordem else 99, s))
-    headers = ["Status", *meses, "Total", "Share %"]
-    total_geral = sum(totais.values()) or 1
-    out = []
-    for st in statuses:
-        serie = [por[st].get(m, 0) for m in meses]
-        tot = totais[st]
-        out.append([st, *serie, tot, round(100.0 * tot / total_geral, 1)])
-    _fill_list_sheet(ws, "Distribuição por status", headers, out, "tblStatus")
+    # Escala de cores no tempo de retorno (segundos)
+    tempo_col = BASE_COLUMNS.index("TempoRetornoSegundos")
+    ws.conditional_format(
+        1,
+        tempo_col,
+        last_row,
+        tempo_col,
+        {
+            "type": "3_color_scale",
+            "min_color": "#ECFDF5",
+            "mid_color": "#FDE68A",
+            "max_color": "#FCA5A5",
+        },
+    )
 
-    if out and meses:
-        chart = BarChart()
-        chart.type = "col"
-        chart.grouping = "stacked"
-        chart.title = "Status por mês"
-        chart.style = 10
-        data = Reference(ws, min_col=2, min_row=3, max_col=1 + len(meses), max_row=3 + len(out))
-        cats = Reference(ws, min_col=1, min_row=4, max_row=3 + len(out))
-        chart.add_data(data, titles_from_data=True)
-        chart.set_categories(cats)
-        chart.width = 18
-        chart.height = 10
-        ws.add_chart(chart, "A" + str(6 + len(out)))
+    # Oculta coluna técnica de segundos (mantém CF / análises)
+    ws.set_column(tempo_col, tempo_col, 12, None, {"hidden": True})
 
 
-def _sheet_insights(wb, agregado: dict[str, Any], rows_esp: list[dict], rows_par: list[dict]):
-    ws = wb.create_sheet("Insights")
-    ws["A1"] = "Insights automáticos"
-    ws["A1"].font = TITLE_FONT
-    ws["A2"] = "Alertas gerados a partir da tendência e dos outliers do período"
-    ws["A2"].font = SUBTITLE_FONT
-
-    linhas = []
-    kpis = agregado["kpis"]
-    var = kpis.get("variacao_pct")
-    if var is not None:
-        if var >= 10:
-            linhas.append(
-                f"Volume geral subiu {var}% no último mês ({kpis.get('mes_ultimo_label')})."
-            )
-        elif var <= -10:
-            linhas.append(
-                f"Volume geral caiu {abs(var)}% no último mês ({kpis.get('mes_ultimo_label')})."
-            )
-        else:
-            linhas.append(
-                f"Volume geral está estável no último mês (Δ {var}%)."
-            )
-
-    for item in agregado["tipos_detalhe"][:12]:
-        for txt in item.get("insights") or []:
-            linhas.append(f"[{item['label']}] {txt}")
-
-    altas = [d for d in rows_esp if d["tendencia"] == "alta"][:5]
-    for d in altas:
-        linhas.append(
-            f"[Especialista] {d['dim']}: tendência de alta "
-            f"(último mês {d['ultimo']}, Δ {d['variacao_pct']}%)."
-        )
-    top_par = rows_par[:5]
-    for d in top_par:
-        if d["tendencia"] == "alta" and d["ultimo"] >= 5:
-            linhas.append(
-                f"[Parceiro] {d['dim']}: alta recente "
-                f"({d['ultimo']} no último mês, tipo dominante: {d['tipo_dominante']})."
-            )
-
-    ws["A4"] = "#"
-    ws["B4"] = "Insight"
-    _style_header(ws, 4, 2)
-    if not linhas:
-        linhas = ["Sem alertas relevantes no período."]
-    for i, txt in enumerate(linhas, 5):
-        ws.cell(i, 1, i - 4)
-        ws.cell(i, 2, txt)
-        ws.cell(i, 2).alignment = Alignment(wrap_text=True)
-    ws.column_dimensions["A"].width = 6
-    ws.column_dimensions["B"].width = 110
-    ws.freeze_panes = "A5"
-
-
-def _parse_meses(meses: int | str | None) -> int:
-    try:
-        n = int(meses) if meses is not None else MESES_JANELA
-    except (TypeError, ValueError):
-        n = MESES_JANELA
-    return 12 if n >= 12 else 6
-
-
-def gerar_workbook_evolucao(user, meses: int | str | None = MESES_JANELA) -> Workbook | None:
+def gerar_excel_evolucao(user, meses: int | str | None = MESES_JANELA) -> BytesIO | None:
     if not tem_acesso_interno(user):
         return None
 
     janela = _parse_meses(meses)
     qs = _qs_base(user, meses=janela)
-    ticket_rows = _rows_tickets(qs)
-    agregado = _agregar(qs, max_meses=janela)
-    meses_lbl = agregado["meses"]
+    df = _dataframe_tickets(qs)
+    kpis = _kpis_from_df(df)
     gerado_em = timezone.localtime()
-    periodo = agregado["kpis"]["periodo"]
     usuario_nome = _nome_user(user)
 
-    wb = Workbook()
-    _sheet_capa(
-        wb,
-        gerado_em=gerado_em,
-        periodo_label=periodo,
-        n_tickets=len(ticket_rows),
-        usuario_nome=usuario_nome,
-    )
-    _sheet_base(wb, ticket_rows)
-    list_refs = _sheet_listas(wb, ticket_rows)
-    _sheet_painel(wb, ticket_rows, list_refs, agregado["serie_total"])
-    _sheet_evolucao_mensal(wb, agregado)
-    _sheet_por_especialista(wb, ticket_rows, meses_lbl)
-    _sheet_por_parceiro(wb, ticket_rows, meses_lbl)
-    _sheet_por_tipo(wb, agregado)
-    _sheet_por_status(wb, ticket_rows, meses_lbl)
+    if df.empty:
+        periodo_label = "Sem dados no período"
+    else:
+        anomes = df["ANOMES"].fillna("").astype(str)
+        ordenado = (
+            df.loc[anomes != "", ["ANOMES", "MesLabel"]]
+            .drop_duplicates()
+            .sort_values("ANOMES")
+        )
+        if ordenado.empty:
+            periodo_label = "—"
+        else:
+            periodo_label = f"{ordenado.iloc[0]['MesLabel']} a {ordenado.iloc[-1]['MesLabel']}"
 
-    idx_esp = BASE_HEADERS.index("Especialista")
-    idx_par = BASE_HEADERS.index("Parceiro")
-    esp_dados = _agregar_dimensao(ticket_rows, idx_esp, meses_lbl)
-    par_dados = _agregar_dimensao(ticket_rows, idx_par, meses_lbl)
-    _sheet_insights(wb, agregado, esp_dados, par_dados)
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="xlsxwriter") as writer:
+        workbook = writer.book
+        _write_dashboard(
+            workbook,
+            df=df,
+            kpis=kpis,
+            periodo_label=periodo_label,
+            usuario_nome=usuario_nome,
+            gerado_em=gerado_em,
+            janela=janela,
+        )
+        _write_base(workbook, df)
+        # pandas pode criar Sheet1 vazia em algumas versões
+        sheet1 = workbook.get_worksheet_by_name("Sheet1")
+        if sheet1 is not None:
+            sheet1.hide()
 
-    # ordem amigável
-    ordem = [
-        "Capa",
-        "Painel",
-        "Base",
-        "Evolucao mensal",
-        "Por especialista",
-        "Por parceiro",
-        "Por tipo",
-        "Por status",
-        "Insights",
-        "_Listas",
-    ]
-    for i, name in enumerate(ordem):
-        if name in wb.sheetnames:
-            wb.move_sheet(name, offset=i - wb.sheetnames.index(name))
-    return wb
+    buf.seek(0)
+    return buf
+
+
+# Alias legado (testes / imports antigos)
+def gerar_workbook_evolucao(user, meses: int | str | None = MESES_JANELA):
+    """Compat: retorna BytesIO do xlsx (não mais openpyxl.Workbook)."""
+    return gerar_excel_evolucao(user, meses=meses)
 
 
 def resposta_excel_evolucao(user, meses: int | str | None = MESES_JANELA) -> HttpResponse | None:
-    wb = gerar_workbook_evolucao(user, meses=meses)
-    if wb is None:
+    buf = gerar_excel_evolucao(user, meses=meses)
+    if buf is None:
         return None
-    buf = BytesIO()
-    wb.save(buf)
-    buf.seek(0)
     stamp = timezone.localtime().strftime("%Y%m%d_%H%M")
     janela = _parse_meses(meses)
     nome = f"evolucao_dashboard_{janela}m_{stamp}.xlsx"

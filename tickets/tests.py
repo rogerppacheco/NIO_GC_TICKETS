@@ -1707,22 +1707,16 @@ class FilaOsabTests(TestCase):
         )
         self.assertIn("evolucao_dashboard_", r["Content-Disposition"])
         wb = openpyxl.load_workbook(BytesIO(r.content))
-        for aba in (
-            "Capa",
-            "Painel",
-            "Base",
-            "Evolucao mensal",
-            "Por especialista",
-            "Por parceiro",
-            "Por tipo",
-            "Por status",
-            "Insights",
-        ):
-            self.assertIn(aba, wb.sheetnames)
-        self.assertIn("tblBase", wb["Base"].tables)
-        self.assertEqual(wb["Painel"]["C6"].value, "(Todos)")
-        # Tabela nao deve duplicar AutoFiltro na worksheet (causa reparo no Excel)
-        self.assertFalse(bool(wb["Evolucao mensal"].auto_filter.ref))
+        self.assertIn("Dashboard", wb.sheetnames)
+        self.assertIn("Base de Dados", wb.sheetnames)
+        self.assertIn("tblBaseTickets", wb["Base de Dados"].tables)
+        self.assertTrue(
+            any(
+                (c.value and "Dashboard Analítico" in str(c.value))
+                for row in wb["Dashboard"].iter_rows(min_row=1, max_row=4)
+                for c in row
+            )
+        )
         with override_settings(**self.storages):
             fila = self.client.get(reverse("fila"))
         self.assertContains(fila, "Excel 6 meses")
