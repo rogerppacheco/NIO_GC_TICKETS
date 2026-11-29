@@ -300,6 +300,12 @@ class Ticket(models.Model):
     rg = models.CharField("RG", max_length=30, blank=True)
     email_solicitante = models.EmailField("E-mail", blank=True)
     descricao = models.TextField("Descrição detalhada", blank=True)
+    descricao_limpa = models.TextField(
+        "Descrição revisada (IA)",
+        null=True,
+        blank=True,
+        help_text="Versão revisada por IA para leitura; a descrição original permanece intacta.",
+    )
     observacoes = models.TextField(blank=True)
 
     # Tratamento (espelha planilha: STATUS / RETORNO / DETALHES)
@@ -512,6 +518,18 @@ class Ticket(models.Model):
             return False
         idade = (timezone.now() - self.criado_em).total_seconds()
         return idade > self.sla_limite_segundos
+
+    @property
+    def descricao_para_exibicao(self) -> str:
+        """Prefere a versão revisada pela IA; cai no original se ainda não houver."""
+        limpa = (self.descricao_limpa or "").strip()
+        if limpa:
+            return limpa
+        return (self.descricao or "").strip()
+
+    @property
+    def tem_descricao_revisada(self) -> bool:
+        return bool((self.descricao_limpa or "").strip())
 
 
 class Mensagem(models.Model):

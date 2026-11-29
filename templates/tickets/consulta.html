@@ -92,9 +92,8 @@
       {% if ticket.nome_cliente %}<p><strong>Cliente:</strong> {{ ticket.nome_cliente }}</p>{% endif %}
       <p><strong>Documento:</strong> {{ ticket.documento_cliente|default:"—" }}</p>
       {% if ticket.tt %}<p><strong>TT:</strong> {{ ticket.tt }}</p>{% endif %}
-      {% if ticket.descricao %}
-        <p><strong>Descrição:</strong></p>
-        <div class="long-text">{{ ticket.descricao|texto_formatado }}</div>
+      {% if ticket.descricao or ticket.descricao_limpa %}
+        {% include "tickets/_descricao_ia.html" with ticket=ticket label="Descrição" %}
       {% endif %}
       <p class="help">Aberto em {{ ticket.criado_em|date:"d/m/Y H:i" }}</p>
     </div>

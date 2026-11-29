@@ -842,6 +842,9 @@ def valor_campo_ticket(ticket, name: str) -> str:
     if name in {"data_desejada", "data_instalacao", "data_alternativa"}:
         valor = getattr(ticket, name, None)
         return valor.strftime("%d/%m/%Y") if valor else "—"
+    if name == "descricao":
+        texto = (getattr(ticket, "descricao_para_exibicao", None) or getattr(ticket, "descricao", "") or "").strip()
+        return texto or "—"
     valor = getattr(ticket, name, None)
     if valor in (None, ""):
         return "—"

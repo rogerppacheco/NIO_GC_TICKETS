@@ -73,7 +73,11 @@
             {% elif key == "turno_alternativo" %}
               <div><label>{{ labels_tipo.turno_alternativo|default:"Opção 2 — Turno" }}</label><div>{{ ticket.get_turno_alternativo_display|default:"—" }}</div></div>
             {% elif key == "descricao" %}
-              <div class="full kv"><label>{{ labels_tipo.descricao|default:"Descrição" }}</label><div class="long-text">{{ ticket.descricao|texto_formatado }}</div></div>
+              <div class="full kv">
+                {% with lbl=labels_tipo.descricao|default:"Descrição" %}
+                  {% include "tickets/_descricao_ia.html" with ticket=ticket label=lbl %}
+                {% endwith %}
+              </div>
             {% elif key == "observacoes" %}
               <div class="full kv"><label>{{ labels_tipo.observacoes|default:"Observações" }}</label><div class="long-text">{{ ticket.observacoes|texto_formatado }}</div></div>
             {% elif key == "sa" %}

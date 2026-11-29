@@ -133,9 +133,46 @@ def notificar_ticket_criado(self, ticket_id: int, ator_id: int | None = None) ->
     return resultado
 
 
+@shared_task(
+    bind=True,
+    name="tickets.revisar_descricao_ticket",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_jitter=True,
+    max_retries=2,
+    soft_time_limit=60,
+    time_limit=90,
+)
+def revisar_descricao_ticket(self, ticket_id: int) -> dict:
+    """Revisa a descrição livre via IA e grava em descricao_limpa (original intacto)."""
+    from .ai_service import corrigir_texto_ticket
+    from .models import Ticket
+
+    ticket = Ticket.objects.filter(pk=ticket_id).only("id", "protocolo", "descricao", "descricao_limpa").first()
+    if ticket is None:
+        logger.warning("revisar_descricao_ticket: ticket_id=%s ausente", ticket_id)
+        return {"ok": False, "motivo": "ticket_ausente"}
+
+    original = (ticket.descricao or "").strip()
+    if not original:
+        return {"ok": False, "motivo": "sem_descricao", "protocolo": ticket.protocolo}
+
+    if (ticket.descricao_limpa or "").strip():
+        return {"ok": True, "motivo": "ja_revisado", "protocolo": ticket.protocolo}
+
+    limpa = corrigir_texto_ticket(original)
+    if not limpa:
+        return {"ok": False, "motivo": "ia_indisponivel", "protocolo": ticket.protocolo}
+
+    Ticket.objects.filter(pk=ticket.pk).update(descricao_limpa=limpa)
+    logger.info("revisar_descricao_ticket ok protocolo=%s", ticket.protocolo)
+    return {"ok": True, "protocolo": ticket.protocolo, "chars": len(limpa)}
+
+
 def enfileirar_notificacoes_ticket_criado(ticket_id: int, ator_id: int | None = None):
     """API estável para as views: alerta rápido + pacote completo de notificações."""
     notificar_novo_ticket_whatsapp.delay(ticket_id)
+    revisar_descricao_ticket.delay(ticket_id)
     return notificar_ticket_criado.delay(ticket_id, ator_id)
 
 

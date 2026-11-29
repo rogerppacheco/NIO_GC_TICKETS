@@ -3897,3 +3897,93 @@ class HistoricoArquivoAuditoriaTests(TestCase):
         self.assertContains(r, "evidencia.jpg")
         self.assertContains(r, "Baixar versão antiga")
 
+
+@override_settings(
+    STORAGES=STORAGES_TESTE,
+    GEMINI_API_KEY="test-gemini-key",
+    GEMINI_MODEL="gemini-flash-latest",
+)
+class RevisaoDescricaoIATests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user("ia_user", "ia@x.com", "x", first_name="Ana")
+        PerfilStaff.objects.create(user=self.user, papel=PerfilStaff.Papel.ESPECIALISTA)
+        self.pdv = Parceiro.objects.create(codigo_pdv="IA1", nome="PDV IA")
+        self.ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.OUTROS,
+            descricao="cliente sem sinal oltu e onu vermelha preciso prioridade",
+            atendente=self.user,
+        )
+        self.client.force_login(self.user)
+
+    def test_descricao_para_exibicao_prefere_limpa(self):
+        self.assertEqual(
+            self.ticket.descricao_para_exibicao,
+            "cliente sem sinal oltu e onu vermelha preciso prioridade",
+        )
+        self.assertFalse(self.ticket.tem_descricao_revisada)
+        self.ticket.descricao_limpa = "Cliente sem sinal OLT/ONU vermelha. Preciso de prioridade."
+        self.ticket.save(update_fields=["descricao_limpa"])
+        self.ticket.refresh_from_db()
+        self.assertTrue(self.ticket.tem_descricao_revisada)
+        self.assertIn("OLT", self.ticket.descricao_para_exibicao)
+        self.assertEqual(
+            self.ticket.descricao,
+            "cliente sem sinal oltu e onu vermelha preciso prioridade",
+        )
+
+    def test_corrigir_texto_ticket_chama_gemini(self):
+        from unittest.mock import MagicMock, patch
+
+        from tickets.ai_service import corrigir_texto_ticket
+
+        fake_response = MagicMock()
+        fake_response.text = "Cliente sem sinal. ONU vermelha. Solicito prioridade."
+        fake_model = MagicMock()
+        fake_model.generate_content.return_value = fake_response
+
+        with (
+            patch("tickets.ai_service.genai.configure") as configure,
+            patch("tickets.ai_service.genai.GenerativeModel", return_value=fake_model) as model_cls,
+        ):
+            out = corrigir_texto_ticket(self.ticket.descricao)
+
+        self.assertEqual(out, "Cliente sem sinal. ONU vermelha. Solicito prioridade.")
+        configure.assert_called_once_with(api_key="test-gemini-key")
+        model_cls.assert_called_once_with("gemini-flash-latest")
+        prompt = fake_model.generate_content.call_args.args[0]
+        self.assertIn("revisor de textos técnicos", prompt)
+        self.assertIn(self.ticket.descricao, prompt)
+
+    def test_revisar_descricao_ticket_grava_limpa(self):
+        from unittest.mock import patch
+
+        from tickets.tasks import revisar_descricao_ticket
+
+        with patch(
+            "tickets.ai_service.corrigir_texto_ticket",
+            return_value="Cliente sem sinal. ONU vermelha. Preciso de prioridade.",
+        ):
+            resultado = revisar_descricao_ticket.run(self.ticket.pk)
+        self.assertTrue(resultado["ok"])
+        self.ticket.refresh_from_db()
+        self.assertEqual(
+            self.ticket.descricao_limpa,
+            "Cliente sem sinal. ONU vermelha. Preciso de prioridade.",
+        )
+        self.assertEqual(
+            self.ticket.descricao,
+            "cliente sem sinal oltu e onu vermelha preciso prioridade",
+        )
+
+    def test_detalhe_exibe_badge_e_toggle(self):
+        self.ticket.descricao_limpa = "Cliente sem sinal. ONU vermelha. Preciso de prioridade."
+        self.ticket.save(update_fields=["descricao_limpa"])
+        r = self.client.get(reverse("ticket_detalhe", args=[self.ticket.protocolo]))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Texto revisado por IA")
+        self.assertContains(r, "Ver texto original")
+        self.assertContains(r, "data-descricao-toggle")
+        self.assertContains(r, "Cliente sem sinal. ONU vermelha")
+

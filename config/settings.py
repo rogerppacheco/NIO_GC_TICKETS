@@ -368,6 +368,10 @@ VIABILIDADE_FORMS_URL = os.environ.get(
     "https://docs.google.com/forms/d/e/1FAIpQLScnXtSMB3EMutB88IfAg3ihGxUj60nAM6BZqmt4m24TsyPoAw/viewform",
 ).strip()
 
+# --- Google Gemini (revisão de descrição dos tickets) ---
+GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-flash-latest").strip() or "gemini-flash-latest"
+
 # --- WhatsApp: Evolution API + n8n (mesmo padrão do site-record) ---
 EVOLUTION_API_URL = os.environ.get("EVOLUTION_API_URL", "").strip()
 EVOLUTION_API_KEY = os.environ.get("EVOLUTION_API_KEY", "").strip()

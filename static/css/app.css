@@ -537,6 +537,41 @@ body.page-fila .messages li {
 .wrap-fila .table tbody tr:hover { background: #eef6f3; }
 .wrap-fila .table tbody tr:hover .protocolo { text-decoration: underline; }
 
+/* Fase 5 — descrição revisada por IA */
+.descricao-ia { display: flex; flex-direction: column; gap: 0.45rem; }
+.descricao-ia-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+.descricao-ia-label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #3d4d5c;
+  font-weight: 800;
+  margin: 0;
+}
+.pill.descricao-ia-badge {
+  background: #eef8f5;
+  color: var(--brand);
+  border-color: #c9e8df;
+  font-weight: 700;
+  font-size: 0.72rem;
+}
+.descricao-ia-toggle {
+  margin-left: auto;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.descricao-ia-toggle:hover { color: var(--ink); background: transparent; }
+
 /* Fase 4 — destaque visual de SLA violado */
 .wrap-fila .table tbody tr.sla-violado {
   background: #fef3f2;

@@ -1,0 +1,45 @@
+{# Descrição com toggle Texto revisado (IA) ↔ Original (auditoria). #}
+{% load tickets_extras %}
+<div class="descricao-ia" data-descricao-ia>
+  <div class="descricao-ia-head">
+    <label class="descricao-ia-label">{{ label|default:"Descrição" }}</label>
+    {% if ticket.tem_descricao_revisada %}
+      <span class="pill descricao-ia-badge" title="Gramática e pontuação revisadas; sentido original preservado">
+        ✨ Texto revisado por IA
+      </span>
+      <button type="button" class="btn btn-ghost descricao-ia-toggle" data-descricao-toggle aria-pressed="false">
+        Ver texto original
+      </button>
+    {% endif %}
+  </div>
+  <div class="long-text descricao-ia-body" data-descricao-revisada {% if not ticket.tem_descricao_revisada %}hidden{% endif %}>
+    {% if ticket.tem_descricao_revisada %}
+      {{ ticket.descricao_limpa|texto_formatado }}
+    {% endif %}
+  </div>
+  <div class="long-text descricao-ia-body" data-descricao-original {% if ticket.tem_descricao_revisada %}hidden{% endif %}>
+    {{ ticket.descricao|texto_formatado }}
+  </div>
+</div>
+<script>
+(function () {
+  document.querySelectorAll("[data-descricao-ia]").forEach(function (root) {
+    if (root.dataset.bound) return;
+    root.dataset.bound = "1";
+    var btn = root.querySelector("[data-descricao-toggle]");
+    if (!btn) return;
+    var rev = root.querySelector("[data-descricao-revisada]");
+    var orig = root.querySelector("[data-descricao-original]");
+    var badge = root.querySelector(".descricao-ia-badge");
+    btn.addEventListener("click", function () {
+      var showingOrig = btn.getAttribute("aria-pressed") === "true";
+      var nextOrig = !showingOrig;
+      btn.setAttribute("aria-pressed", nextOrig ? "true" : "false");
+      btn.textContent = nextOrig ? "Ver texto revisado" : "Ver texto original";
+      if (rev) rev.hidden = nextOrig;
+      if (orig) orig.hidden = !nextOrig;
+      if (badge) badge.hidden = nextOrig;
+    });
+  });
+})();
+</script>
