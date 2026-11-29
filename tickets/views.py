@@ -19,8 +19,10 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 from django_ratelimit.decorators import ratelimit
+import json
 
 from .acesso import (
     FILA_TODOS_PARCEIROS,
@@ -1940,6 +1942,51 @@ def _analise_fila_payload(request: HttpRequest) -> dict:
         payload = montar_analise_fila(request.user, params)
         cache.set(key, payload, ttl)
     return payload
+
+
+@csrf_exempt
+@require_POST
+def webhook_atualiza_telegram(request: HttpRequest) -> JsonResponse:
+    """
+    Callback n8n → NIO (Fase 6 Zero-Touch Elite / Portal Sir).
+    Exige header X-Nio-Token == settings.NIO_INTERNAL_TOKEN.
+    Body JSON: ticket_id|protocolo, novo_status, mensagem_bot.
+    """
+    from .elite_automacao import aplicar_atualizacao_webhook, token_nio_valido
+
+    token = request.headers.get("X-Nio-Token") or request.META.get("HTTP_X_NIO_TOKEN")
+    if not token_nio_valido(token):
+        return JsonResponse({"ok": False, "erro": "forbidden"}, status=403)
+
+    try:
+        body = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({"ok": False, "erro": "json_invalido"}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({"ok": False, "erro": "json_invalido"}, status=400)
+
+    ticket_id = body.get("ticket_id") or body.get("id")
+    protocolo = (body.get("protocolo") or "").strip()
+    novo_status = body.get("novo_status") or body.get("status")
+    mensagem_bot = body.get("mensagem_bot") or body.get("mensagem") or body.get("message")
+
+    ticket = None
+    if ticket_id:
+        try:
+            ticket = Ticket.objects.filter(pk=int(ticket_id)).first()
+        except (TypeError, ValueError):
+            ticket = None
+    if ticket is None and protocolo:
+        ticket = Ticket.objects.filter(protocolo=protocolo).first()
+    if ticket is None:
+        return JsonResponse({"ok": False, "erro": "ticket_ausente"}, status=404)
+
+    resultado = aplicar_atualizacao_webhook(
+        ticket,
+        novo_status=str(novo_status) if novo_status is not None else None,
+        mensagem_bot=str(mensagem_bot) if mensagem_bot is not None else None,
+    )
+    return JsonResponse(resultado)
 
 
 @login_required

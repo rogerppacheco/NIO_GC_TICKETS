@@ -1,0 +1,80 @@
+{
+  "name": "NIO Elite Zero-Touch · Portal Sir (Telegram)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nio-elite-telegram",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "a1b2c3d4-1111-2222-3333-444455556666",
+      "name": "Webhook NIO → n8n",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "nio-elite-telegram-wh"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst headers = item.headers || {};\nconst tokenHeader = headers['x-nio-token'] || headers['X-Nio-Token'] || '';\nconst expected = $env.NIO_INTERNAL_TOKEN || '';\nif (!expected || tokenHeader !== expected) {\n  throw new Error('forbidden: X-Nio-Token invalido');\n}\nconst body = item.body && typeof item.body === 'object' ? item.body : item;\nconst ticketId = body.ticket_id;\nconst protocolo = body.protocolo;\nconst os = body.os || body.pedido || '';\nconst nome = body.nome_cliente || '';\nconst telefone = body.telefone || body.solicitante_contato || '';\nconst turno = body.turno_label || body.turno || '';\nconst data = body.data_desejada || '';\nconst obs = body.observacao || body.descricao || '';\nconst uf = String((body.uf || (body.endereco && body.endereco.uf) || '')).toUpperCase();\nconst msg = [\n  'Prioridade Elite (Zero-Touch)',\n  `Protocolo: ${protocolo}`,\n  `OS/Pedido: ${os}`,\n  `Cliente: ${nome}`,\n  `Telefone: ${telefone}`,\n  `UF: ${uf}`,\n  `Turno: ${turno}`,\n  `Data desejada: ${data}`,\n  `Obs: ${obs}`,\n].join('\\n');\nreturn [{\n  json: {\n    ticket_id: ticketId,\n    protocolo,\n    uf,\n    mensagem_portal_sir: msg,\n    payload_original: body,\n  }\n}];"
+      },
+      "id": "e5f6a7b8-5555-6666-7777-888899990000",
+      "name": "Validar token + montar texto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [280, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NIO_CALLBACK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Nio-Token",
+              "value": "={{ $env.NIO_INTERNAL_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ticket_id: $json.ticket_id, protocolo: $json.protocolo, novo_status: 'aguardando', mensagem_bot: 'Acionamento Portal Sir enfileirado. Aguardando retorno do bot.\\n\\n' + $json.mensagem_portal_sir }) }}",
+        "options": {}
+      },
+      "id": "f6a7b8c9-6666-7777-8888-999900001111",
+      "name": "Callback NIO → Aguardando",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [560, 0]
+    },
+    {
+      "parameters": {
+        "content": "## Telegram / Portal Sir\n1. Após `Validar token + montar texto`, conecte o bot Telegram / HTTP do Portal Sir usando `mensagem_portal_sir`.\n2. Quando o bot responder, faça outro HTTP Request para `$env.NIO_CALLBACK_URL` com:\n   - `novo_status`: `aguardando` | `resolvido` | `fechado`\n   - `mensagem_bot`: texto do bot\n3. Env no container n8n: `NIO_INTERNAL_TOKEN`, `NIO_CALLBACK_URL`",
+        "height": 300,
+        "width": 420
+      },
+      "id": "a7b8c9d0-7777-8888-9999-000011112222",
+      "name": "Notas Portal Sir",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [280, 180]
+    }
+  ],
+  "connections": {
+    "Webhook NIO → n8n": {
+      "main": [[{ "node": "Validar token + montar texto", "type": "main", "index": 0 }]]
+    },
+    "Validar token + montar texto": {
+      "main": [[{ "node": "Callback NIO → Aguardando", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

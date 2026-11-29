@@ -59,6 +59,11 @@ urlpatterns = [
     path("dashboard/dados/", views.dashboard_dados, name="dashboard_dados"),
     path("dashboard/fragmento/", views.dashboard_fragment, name="dashboard_fragment"),
     path("dashboard/analise/", views.dashboard_analise, name="dashboard_analise"),
+    path(
+        "webhooks/n8n/telegram-elite/",
+        views.webhook_atualiza_telegram,
+        name="webhook_atualiza_telegram",
+    ),
     path("fila/", views.fila, name="fila"),
     path("fila/sincronizar-osab/", views.fila_sincronizar_osab, name="fila_sincronizar_osab"),
     path("fila/evolucao.xlsx", views.evolucao_excel, name="evolucao_excel"),

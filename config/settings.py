@@ -380,6 +380,17 @@ N8N_OUTBOUND_WEBHOOK_URL = (
     os.environ.get("N8N_OUTBOUND_WEBHOOK_URL") or os.environ.get("N8N_WEBHOOK_URL") or ""
 ).strip()
 N8N_WEBHOOK_URL = os.environ.get("N8N_WEBHOOK_URL", "").strip()
+
+# --- Fase 6: Zero-Touch Elite / Telegram (Portal Sir via n8n) ---
+# Token bidirecional (NIO ↔ n8n). Header: X-Nio-Token
+NIO_INTERNAL_TOKEN = (os.environ.get("NIO_INTERNAL_TOKEN") or "").strip()
+# Webhook de ENTRADA no n8n para acionar o bot (separado do outbound WhatsApp).
+N8N_ELITE_WEBHOOK_URL = (
+    os.environ.get("N8N_ELITE_WEBHOOK_URL")
+    or os.environ.get("N8N_TELEGRAM_WEBHOOK_URL")
+    or ""
+).strip()
+N8N_ELITE_TIMEOUT = int(os.environ.get("N8N_ELITE_TIMEOUT", "30") or "30")
 WHATSAPP_TEST_JID = (os.environ.get("WHATSAPP_TEST_JID") or os.environ.get("SYNCWA_TEST_JID") or "").strip()
 SYNCWA_TEST_JID = WHATSAPP_TEST_JID
 SYNCWA_MODO_TESTE = (

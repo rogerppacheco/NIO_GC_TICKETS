@@ -16,6 +16,7 @@ LIVRE_PREFIXOS = (
     "/static/",
     "/media/",
     "/consultas/",
+    "/webhooks/",  # n8n / integrações (auth por token próprio)
 )
 
 PORTAL_PREFIXOS = (

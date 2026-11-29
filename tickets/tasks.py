@@ -169,6 +169,65 @@ def revisar_descricao_ticket(self, ticket_id: int) -> dict:
     return {"ok": True, "protocolo": ticket.protocolo, "chars": len(limpa)}
 
 
+@shared_task(
+    bind=True,
+    name="tickets.iniciar_automacao_telegram_elite",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_jitter=True,
+    max_retries=4,
+    soft_time_limit=45,
+    time_limit=60,
+)
+def iniciar_automacao_telegram_elite(self, ticket_id: int) -> dict:
+    """POST seguro para o n8n acionar o bot Telegram (Portal Sir) — Elite CO."""
+    import requests
+    from django.conf import settings
+
+    from .elite_automacao import (
+        elegivel_zero_touch_elite,
+        elite_configurado,
+        montar_payload_elite,
+    )
+    from .models import Ticket
+
+    ticket = (
+        Ticket.objects.select_related("parceiro")
+        .filter(pk=ticket_id)
+        .first()
+    )
+    if ticket is None:
+        return {"ok": False, "motivo": "ticket_ausente"}
+    if not elegivel_zero_touch_elite(ticket):
+        return {"ok": False, "motivo": "nao_elegivel", "protocolo": ticket.protocolo}
+    if not elite_configurado():
+        logger.warning(
+            "iniciar_automacao_telegram_elite: N8N_ELITE_WEBHOOK_URL/NIO_INTERNAL_TOKEN ausentes"
+        )
+        return {"ok": False, "motivo": "nao_configurado", "protocolo": ticket.protocolo}
+
+    url = settings.N8N_ELITE_WEBHOOK_URL.strip()
+    token = settings.NIO_INTERNAL_TOKEN.strip()
+    timeout = int(getattr(settings, "N8N_ELITE_TIMEOUT", 30) or 30)
+    payload = montar_payload_elite(ticket)
+    headers = {
+        "Content-Type": "application/json",
+        "X-Nio-Token": token,
+    }
+    resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+    resp.raise_for_status()
+    logger.info(
+        "iniciar_automacao_telegram_elite ok protocolo=%s status_http=%s",
+        ticket.protocolo,
+        resp.status_code,
+    )
+    return {
+        "ok": True,
+        "protocolo": ticket.protocolo,
+        "http_status": resp.status_code,
+    }
+
+
 def enfileirar_notificacoes_ticket_criado(ticket_id: int, ator_id: int | None = None):
     """API estável para as views: alerta rápido + pacote completo de notificações."""
     notificar_novo_ticket_whatsapp.delay(ticket_id)

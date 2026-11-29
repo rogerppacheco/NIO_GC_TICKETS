@@ -3944,6 +3944,112 @@ class HistoricoArquivoAuditoriaTests(TestCase):
 
 @override_settings(
     STORAGES=STORAGES_TESTE,
+    NIO_INTERNAL_TOKEN="nio-test-token-secreto-32chars!!",
+    N8N_ELITE_WEBHOOK_URL="https://n8n.test/webhook/elite",
+)
+class ZeroTouchEliteTests(TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+
+        self._patch_delay = patch("tickets.tasks.iniciar_automacao_telegram_elite.delay")
+        self.mock_delay = self._patch_delay.start()
+        self.addCleanup(self._patch_delay.stop)
+        self.pdv = Parceiro.objects.create(codigo_pdv="ELITE1", nome="PDV Elite CO")
+
+    def test_cria_elite_co_encaminha_e_dispara_task(self):
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.PRIORIDADE_ELITE,
+            uf="GO",
+            pedido="OS-1",
+            nome_cliente="Cliente",
+            solicitante_contato="61999999999",
+            descricao="obs",
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, StatusTicket.ENCAMINHADO)
+        self.assertIn("AUTOMAÇÃO TELEGRAM", ticket.resultado_status)
+        self.mock_delay.assert_called_once_with(ticket.pk)
+
+    def test_elite_fora_co_permanece_novo(self):
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.PRIORIDADE_ELITE,
+            uf="SP",
+            pedido="OS-2",
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, StatusTicket.NOVO)
+        self.mock_delay.assert_not_called()
+
+    def test_task_posta_com_header_token(self):
+        from unittest.mock import MagicMock, patch
+
+        from tickets.tasks import iniciar_automacao_telegram_elite
+
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.PRIORIDADE_ELITE,
+            uf="DF",
+            pedido="OS-3",
+            solicitante_nome="Maria",
+            solicitante_contato="61988887777",
+            descricao="quero prioridade",
+        )
+        fake = MagicMock()
+        fake.raise_for_status = MagicMock()
+        fake.status_code = 200
+        with patch("requests.post", return_value=fake) as post:
+            out = iniciar_automacao_telegram_elite.run(ticket.pk)
+        self.assertTrue(out["ok"])
+        self.assertTrue(post.called)
+        headers = post.call_args.kwargs["headers"]
+        self.assertEqual(headers["X-Nio-Token"], "nio-test-token-secreto-32chars!!")
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["os"], "OS-3")
+        self.assertEqual(body["telefone"], "61988887777")
+        self.assertEqual(body["uf"], "DF")
+
+    def test_webhook_exige_token(self):
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.PRIORIDADE_ELITE,
+            uf="MT",
+            pedido="OS-4",
+        )
+        r = self.client.post(
+            reverse("webhook_atualiza_telegram"),
+            data='{"ticket_id": %d, "novo_status": "resolvido", "mensagem_bot": "OK"}'
+            % ticket.pk,
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_webhook_atualiza_status_com_token(self):
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.PRIORIDADE_ELITE,
+            uf="MS",
+            pedido="OS-5",
+        )
+        r = self.client.post(
+            reverse("webhook_atualiza_telegram"),
+            data=(
+                '{"ticket_id": %d, "novo_status": "aguardando", '
+                '"mensagem_bot": "Solicitação aberta 998877"}'
+            )
+            % ticket.pk,
+            content_type="application/json",
+            HTTP_X_NIO_TOKEN="nio-test-token-secreto-32chars!!",
+        )
+        self.assertEqual(r.status_code, 200)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, StatusTicket.AGUARDANDO_PARCEIRO)
+        self.assertIn("Solicitação aberta 998877", ticket.nota_interna)
+
+
+@override_settings(
+    STORAGES=STORAGES_TESTE,
     GEMINI_API_KEY="test-gemini-key",
     GEMINI_MODEL="gemini-flash-latest",
 )
