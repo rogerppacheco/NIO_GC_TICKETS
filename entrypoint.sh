@@ -17,8 +17,17 @@ else:
     print("sqlite/local — skip schema")
 PY
 
+ROLE=${SERVICE_ROLE:-web}
+
 python manage.py migrate --noinput
 python manage.py createcachetable
+
+if [ "$ROLE" = "worker" ] || [ "$ROLE" = "celery" ]; then
+  CONCURRENCY=${CELERY_CONCURRENCY:-2}
+  echo "starting celery worker (concurrency=${CONCURRENCY})"
+  exec celery -A config worker --loglevel=${CELERY_LOGLEVEL:-info} --concurrency="${CONCURRENCY}"
+fi
+
 python manage.py collectstatic --noinput
 python manage.py seed_nio || true
 

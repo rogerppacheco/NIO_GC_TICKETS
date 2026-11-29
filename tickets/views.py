@@ -91,14 +91,12 @@ from .evolucao_excel import resposta_excel_evolucao
 from .services import (
     avaliar_retorno,
     enviar_mascara_whatsapp,
-    notificar_demanda_com_anexo,
-    notificar_mascaras_por_email,
-    notificar_mascaras_por_whatsapp,
     pode_avaliar_retorno,
     pode_reabrir_como_reincidente,
     reabrir_como_reincidente,
     render_mascara,
 )
+from .tasks import enfileirar_notificacoes_ticket_criado
 from gestao.messaging.syncwa import syncwa_configurado
 
 
@@ -677,9 +675,11 @@ def ticket_criar(request: HttpRequest) -> HttpResponse:
                     corpo=ticket.descricao or f"Demanda aberta: {ticket.get_tipo_display()}",
                 )
             _salvar_anexos(request, ticket)
-            notificar_mascaras_por_email(ticket)
-            notificar_mascaras_por_whatsapp(ticket)
-            notificar_demanda_com_anexo(ticket, ator=request.user)
+            # WhatsApp/e-mail/anexos em background (Celery) — view retorna rápido.
+            enfileirar_notificacoes_ticket_criado(
+                ticket.pk,
+                getattr(request.user, "pk", None),
+            )
             messages.success(request, f"Ticket {ticket.protocolo} criado.")
             return redirect("ticket_detalhe", protocolo=ticket.protocolo)
     else:
@@ -888,9 +888,10 @@ def abrir_demanda_form(request: HttpRequest) -> HttpResponse:
                     corpo=ticket.descricao or f"Demanda aberta: {ticket.get_tipo_display()}",
                 )
             _salvar_anexos(request, ticket)
-            notificar_mascaras_por_email(ticket)
-            notificar_mascaras_por_whatsapp(ticket)
-            notificar_demanda_com_anexo(ticket, ator=request.user)
+            enfileirar_notificacoes_ticket_criado(
+                ticket.pk,
+                getattr(request.user, "pk", None),
+            )
             messages.success(
                 request,
                 f"Demanda registrada! Protocolo {ticket.protocolo}. Guarde este número.",

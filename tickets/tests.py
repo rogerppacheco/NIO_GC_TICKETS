@@ -238,9 +238,9 @@ class DemandaComAnexoNotificacaoTests(TestCase):
         session = self.client.session
         session["contato_id"] = contato.id
         session.save()
-        with patch("tickets.views.notificar_demanda_com_anexo") as mock_n, \
-             patch("tickets.views.notificar_mascaras_por_email", return_value=0), \
-             patch("tickets.views.notificar_mascaras_por_whatsapp", return_value=0):
+        with patch("tickets.services.notificar_demanda_com_anexo") as mock_n, \
+             patch("tickets.services.notificar_mascaras_por_email", return_value=0), \
+             patch("tickets.services.notificar_mascaras_por_whatsapp", return_value=0):
             r = self.client.post(
                 reverse("abrir_demanda_form"),
                 {
@@ -3816,10 +3816,8 @@ class TicketCriacaoAntiDuplicataTests(TestCase):
             atendente=self.user,
         )
         antes = Ticket.objects.count()
-        with patch("tickets.views.notificar_demanda_com_anexo"), \
-             patch("tickets.views.notificar_mascaras_por_email", return_value=0), \
-             patch("tickets.views.notificar_mascaras_por_whatsapp", return_value=0):
-            r = self.client.post(reverse("ticket_criar"), self._payload())
+        # Duplicata redireciona antes de enfileirar notificações Celery.
+        r = self.client.post(reverse("ticket_criar"), self._payload())
         self.assertEqual(r.status_code, 302)
         self.assertEqual(r.url, reverse("ticket_detalhe", args=[existente.protocolo]))
         self.assertEqual(Ticket.objects.count(), antes)

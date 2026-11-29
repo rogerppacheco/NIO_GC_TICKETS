@@ -212,6 +212,50 @@ RATELIMIT_ENABLE = (not TESTING) and os.environ.get("RATELIMIT_ENABLE", "true").
 RATELIMIT_USE_CACHE = "default"
 RATELIMIT_VIEW = "tickets.views.ratelimit_excedido"
 
+# --- Celery (broker = Redis; eager sem REDIS_URL / em testes) ---
+_CELERY_EAGER = TESTING or not bool(REDIS_URL)
+CELERY_BROKER_URL = REDIS_URL if REDIS_URL else "memory://"
+CELERY_RESULT_BACKEND = REDIS_URL if REDIS_URL else None
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = "America/Sao_Paulo"
+CELERY_ENABLE_UTC = True
+CELERY_TASK_TRACK_STARTED = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_ALWAYS_EAGER = _CELERY_EAGER
+CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# Em modo eager não precisa conectar no broker (evita warning de hostname).
+CELERY_BROKER_URL = CELERY_BROKER_URL if not _CELERY_EAGER else "memory://"
+
+# --- Sentry (erros 500 + performance tracing) ---
+SENTRY_DSN = (os.environ.get("SENTRY_DSN") or "").strip()
+SENTRY_TRACES_SAMPLE_RATE = float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.1") or "0.1")
+if SENTRY_DSN and not TESTING:
+    import sentry_sdk
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.django import DjangoIntegration
+    from sentry_sdk.integrations.redis import RedisIntegration
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[
+            DjangoIntegration(),
+            CeleryIntegration(),
+            RedisIntegration(),
+        ],
+        traces_sample_rate=max(0.0, min(1.0, SENTRY_TRACES_SAMPLE_RATE)),
+        send_default_pii=False,
+        environment=(
+            os.environ.get("SENTRY_ENVIRONMENT")
+            or os.environ.get("RAILWAY_ENVIRONMENT_NAME")
+            or ("development" if DEBUG else "production")
+        ),
+        release=os.environ.get("RAILWAY_GIT_COMMIT_SHA") or None,
+    )
+
 # --- SmartRiser / V.top (Projeto Vertical) ---
 # Sessão OAuth V.tal persistida (NÃO apagar entre testes — evita relogar o IdP corporativo).
 VTOP_STORAGE_STATE = os.environ.get(
