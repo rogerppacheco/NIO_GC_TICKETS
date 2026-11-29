@@ -158,14 +158,59 @@ else:
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-CACHES = {
-    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
-    # Estado da automação SmartRiser compartilhado entre workers do gunicorn
-    "vtop": {
-        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
-        "LOCATION": "vtop_cache",
-    },
+# --- Cache (Redis em produção; LocMem local/testes) ---
+REDIS_URL = (
+    os.environ.get("REDIS_URL")
+    or os.environ.get("REDIS_PRIVATE_URL")
+    or os.environ.get("REDISCLOUD_URL")
+    or ""
+).strip()
+
+_VTOP_CACHE = {
+    "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+    "LOCATION": "vtop_cache",
 }
+
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": REDIS_URL,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                # Não derruba a app se o Redis oscilar (Railway cold start, failover).
+                "IGNORE_EXCEPTIONS": True,
+            },
+            "KEY_PREFIX": "nio",
+            "TIMEOUT": 300,
+        },
+        "vtop": _VTOP_CACHE,
+    }
+else:
+    CACHES = {
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+        "vtop": _VTOP_CACHE,
+    }
+
+# KPIs do dashboard (Count/Avg sobre milhares de tickets)
+DASHBOARD_CACHE_TTL = int(os.environ.get("DASHBOARD_CACHE_TTL", "300") or "300")  # 5 min
+
+# Rate limiting (django-ratelimit) — desliga em manage.py test
+import sys
+
+TESTING = "test" in sys.argv or os.environ.get("TESTING", "").lower() in {
+    "1",
+    "true",
+    "yes",
+}
+RATELIMIT_ENABLE = (not TESTING) and os.environ.get("RATELIMIT_ENABLE", "true").lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+RATELIMIT_USE_CACHE = "default"
+RATELIMIT_VIEW = "tickets.views.ratelimit_excedido"
 
 # --- SmartRiser / V.top (Projeto Vertical) ---
 # Sessão OAuth V.tal persistida (NÃO apagar entre testes — evita relogar o IdP corporativo).

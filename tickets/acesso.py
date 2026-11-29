@@ -378,11 +378,18 @@ def pode_ver_ticket(user, ticket: Ticket) -> bool:
     return tem_acesso_interno(user)
 
 
-def ticket_para_usuario(user, protocolo: str) -> Ticket:
-    ticket = get_object_or_404(
-        Ticket.objects.select_related("parceiro", "atendente", "contato", "parceiro__especialista"),
-        protocolo=protocolo.upper(),
+def ticket_para_usuario(user, protocolo: str, *, for_update: bool = False) -> Ticket:
+    """Carrega ticket do protocolo. Com for_update=True, usa SELECT FOR UPDATE (chame dentro de atomic())."""
+    qs = Ticket.objects.select_related(
+        "parceiro",
+        "atendente",
+        "contato",
+        "parceiro__especialista",
+        "parceiro__especialista__perfil_staff",
     )
+    if for_update:
+        qs = qs.select_for_update()
+    ticket = get_object_or_404(qs, protocolo=protocolo.upper())
     if not pode_ver_ticket(user, ticket):
         raise Http404("Ticket não encontrado.")
     return ticket

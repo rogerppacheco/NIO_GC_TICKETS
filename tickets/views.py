@@ -2,19 +2,25 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import Decimal
+import hashlib
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model, logout as auth_logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
+from django.core.cache import cache
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
+from django_ratelimit.decorators import ratelimit
 
 from .acesso import (
     FILA_TODOS_PARCEIROS,
@@ -96,6 +102,25 @@ from .services import (
 from gestao.messaging.syncwa import syncwa_configurado
 
 
+def ratelimit_excedido(request: HttpRequest, exception=None) -> HttpResponse:
+    """Resposta padrão quando django-ratelimit bloqueia (RATELIMIT_VIEW)."""
+    accept = (request.headers.get("Accept") or "").lower()
+    if "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest":
+        return JsonResponse(
+            {"ok": False, "error": "Muitas tentativas. Aguarde um minuto e tente de novo."},
+            status=429,
+        )
+    messages.error(request, "Muitas tentativas. Aguarde um minuto e tente de novo.")
+    referer = request.META.get("HTTP_REFERER") or ""
+    if referer and url_has_allowed_host_and_scheme(referer, allowed_hosts={request.get_host()}):
+        return redirect(referer)
+    return redirect("login")
+
+
+@method_decorator(
+    ratelimit(key="ip", rate="10/m", method="POST", block=True),
+    name="post",
+)
 class StaffLoginView(LoginView):
     template_name = "tickets/login.html"
     authentication_form = LoginForm
@@ -620,6 +645,7 @@ def _ticket_duplicado_recente(
 
 
 @login_required
+@ratelimit(key="ip", rate="5/m", method="POST", block=True)
 def ticket_criar(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         form = TicketCreateForm(request.POST, request.FILES)
@@ -639,16 +665,17 @@ def ticket_criar(request: HttpRequest) -> HttpResponse:
                     "Evite enviar de novo — abra o protocolo existente ou aguarde alguns segundos.",
                 )
                 return redirect("ticket_detalhe", protocolo=dup.protocolo)
-            ticket = form.save(commit=False)
-            if request.user.is_authenticated:
-                ticket.atendente = request.user
-            ticket.save()
-            Mensagem.objects.create(
-                ticket=ticket,
-                autor=request.user,
-                autor_nome=request.user.get_username(),
-                corpo=ticket.descricao or f"Demanda aberta: {ticket.get_tipo_display()}",
-            )
+            with transaction.atomic():
+                ticket = form.save(commit=False)
+                if request.user.is_authenticated:
+                    ticket.atendente = request.user
+                ticket.save()
+                Mensagem.objects.create(
+                    ticket=ticket,
+                    autor=request.user,
+                    autor_nome=request.user.get_username(),
+                    corpo=ticket.descricao or f"Demanda aberta: {ticket.get_tipo_display()}",
+                )
             _salvar_anexos(request, ticket)
             notificar_mascaras_por_email(ticket)
             notificar_mascaras_por_whatsapp(ticket)
@@ -826,6 +853,7 @@ def _exigir_contato_portal(request: HttpRequest, next_destino: str = ""):
 
 
 @login_required
+@ratelimit(key="ip", rate="5/m", method="POST", block=True)
 def abrir_demanda_form(request: HttpRequest) -> HttpResponse:
     parceiro, contato, redirecionar = _exigir_contato_portal(request)
     if redirecionar:
@@ -847,17 +875,18 @@ def abrir_demanda_form(request: HttpRequest) -> HttpResponse:
                     "Evite enviar de novo — consulte o protocolo existente ou aguarde alguns segundos.",
                 )
                 return redirect("consulta_protocolo", protocolo=dup.protocolo)
-            ticket = form.save(commit=False)
-            ticket.parceiro = parceiro
-            ticket.contato = contato
-            if not ticket.solicitante_nome:
-                ticket.solicitante_nome = contato.nome
-            ticket.save()
-            Mensagem.objects.create(
-                ticket=ticket,
-                autor_nome=contato.nome,
-                corpo=ticket.descricao or f"Demanda aberta: {ticket.get_tipo_display()}",
-            )
+            with transaction.atomic():
+                ticket = form.save(commit=False)
+                ticket.parceiro = parceiro
+                ticket.contato = contato
+                if not ticket.solicitante_nome:
+                    ticket.solicitante_nome = contato.nome
+                ticket.save()
+                Mensagem.objects.create(
+                    ticket=ticket,
+                    autor_nome=contato.nome,
+                    corpo=ticket.descricao or f"Demanda aberta: {ticket.get_tipo_display()}",
+                )
             _salvar_anexos(request, ticket)
             notificar_mascaras_por_email(ticket)
             notificar_mascaras_por_whatsapp(ticket)
@@ -1061,12 +1090,14 @@ def _aplicar_novo_tipo(ticket: Ticket, novo_tipo: str) -> tuple[bool, str]:
 
 @login_required
 def ticket_responder(request: HttpRequest, protocolo: str) -> HttpResponse:
-    ticket = ticket_para_usuario(request.user, protocolo)
     proximo = _proximo_seguro(request, reverse("fila"))
 
     if request.method == "GET" or request.POST.get("action") == "abrir":
-        ticket.iniciar_tratamento(request.user)
-        ticket.refresh_from_db()
+        # Lock pessimista ao assumir/abrir o tratamento.
+        with transaction.atomic():
+            ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+            ticket.iniciar_tratamento(request.user)
+            ticket.refresh_from_db()
         treat_form = TicketTreatForm(instance=ticket)
         ctx = _ctx_modal_resposta(request, ticket, treat_form)
         if _eh_ajax(request) or request.GET.get("modal") == "1":
@@ -1074,8 +1105,10 @@ def ticket_responder(request: HttpRequest, protocolo: str) -> HttpResponse:
         return redirect(f"{reverse('ticket_detalhe', args=[ticket.protocolo])}?responder=1")
 
     if request.POST.get("action") == "atualizar_tipo":
-        ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
-        ticket.refresh_from_db()
+        with transaction.atomic():
+            ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+            ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
+            ticket.refresh_from_db()
         treat_form = TicketTreatForm(instance=ticket)
         ctx = _ctx_modal_resposta(request, ticket, treat_form)
         ctx["aviso_tipo"] = texto
@@ -1089,19 +1122,21 @@ def ticket_responder(request: HttpRequest, protocolo: str) -> HttpResponse:
             messages.error(request, texto)
         return redirect(f"{reverse('ticket_detalhe', args=[ticket.protocolo])}?responder=1")
 
-    treat_form = TicketTreatForm(request.POST, instance=ticket)
-    if treat_form.is_valid():
-        _aplicar_tratamento(request, ticket, treat_form)
-        messages.success(request, "Resposta salva.")
-        if _eh_ajax(request):
-            return JsonResponse(
-                {
-                    "ok": True,
-                    "redirect": proximo or reverse("fila"),
-                    "message": "Resposta salva.",
-                }
-            )
-        return redirect(proximo)
+    with transaction.atomic():
+        ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+        treat_form = TicketTreatForm(request.POST, instance=ticket)
+        if treat_form.is_valid():
+            _aplicar_tratamento(request, ticket, treat_form)
+            messages.success(request, "Resposta salva.")
+            if _eh_ajax(request):
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "redirect": proximo or reverse("fila"),
+                        "message": "Resposta salva.",
+                    }
+                )
+            return redirect(proximo)
 
     ctx = _ctx_modal_resposta(request, ticket, treat_form)
     if _eh_ajax(request):
@@ -1235,38 +1270,42 @@ def ticket_detalhe(request: HttpRequest, protocolo: str) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "tratar":
-            if request.POST.get("so_atualizar_tipo"):
-                ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
-                if ok:
-                    messages.success(request, texto)
-                else:
-                    messages.error(request, texto)
-                return redirect("ticket_detalhe", protocolo=ticket.protocolo)
+            with transaction.atomic():
+                ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                if request.POST.get("so_atualizar_tipo"):
+                    ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
+                    if ok:
+                        messages.success(request, texto)
+                    else:
+                        messages.error(request, texto)
+                    return redirect("ticket_detalhe", protocolo=ticket.protocolo)
 
-            treat_form = TicketTreatForm(request.POST, instance=ticket)
-            if treat_form.is_valid():
-                _aplicar_tratamento(request, ticket, treat_form)
-                messages.success(request, "Resposta salva.")
-                return redirect("ticket_detalhe", protocolo=ticket.protocolo)
+                treat_form = TicketTreatForm(request.POST, instance=ticket)
+                if treat_form.is_valid():
+                    _aplicar_tratamento(request, ticket, treat_form)
+                    messages.success(request, "Resposta salva.")
+                    return redirect("ticket_detalhe", protocolo=ticket.protocolo)
         elif action == "mensagem":
             msg_form = MensagemForm(request.POST)
             if msg_form.is_valid():
-                msg = msg_form.save(commit=False)
-                msg.ticket = ticket
-                msg.autor = request.user
-                msg.autor_nome = request.user.get_username()
-                msg.save()
-                if not ticket.primeiro_atendimento_em:
-                    ticket.primeiro_atendimento_em = timezone.now()
-                    if ticket.status == StatusTicket.NOVO:
-                        ticket.status = StatusTicket.EM_ANALISE
-                    ticket.atendente = ticket.atendente or request.user
-                    ticket.save(update_fields=[
-                        "primeiro_atendimento_em",
-                        "status",
-                        "atendente",
-                        "atualizado_em",
-                    ])
+                with transaction.atomic():
+                    ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                    msg = msg_form.save(commit=False)
+                    msg.ticket = ticket
+                    msg.autor = request.user
+                    msg.autor_nome = request.user.get_username()
+                    msg.save()
+                    if not ticket.primeiro_atendimento_em:
+                        ticket.primeiro_atendimento_em = timezone.now()
+                        if ticket.status == StatusTicket.NOVO:
+                            ticket.status = StatusTicket.EM_ANALISE
+                        ticket.atendente = ticket.atendente or request.user
+                        ticket.save(update_fields=[
+                            "primeiro_atendimento_em",
+                            "status",
+                            "atendente",
+                            "atualizado_em",
+                        ])
                 messages.success(request, "Mensagem registrada.")
                 return redirect("ticket_detalhe", protocolo=ticket.protocolo)
         elif action == "anexo":
@@ -1281,20 +1320,22 @@ def ticket_detalhe(request: HttpRequest, protocolo: str) -> HttpResponse:
                 return redirect("ticket_detalhe", protocolo=ticket.protocolo)
         elif action == "mascara":
             mascara = get_object_or_404(Mascara, pk=request.POST.get("mascara_id"), ativo=True)
-            conteudo = render_mascara(mascara, ticket)
-            Encaminhamento.objects.create(
-                ticket=ticket,
-                mascara=mascara,
-                destino=mascara.destino,
-                conteudo=conteudo,
-                criado_por=request.user,
-            )
-            ticket.status = StatusTicket.ENCAMINHADO
-            ticket.destino_encaminhamento = mascara.destino
-            if not ticket.primeiro_atendimento_em:
-                ticket.primeiro_atendimento_em = timezone.now()
-            ticket.atendente = ticket.atendente or request.user
-            ticket.save()
+            with transaction.atomic():
+                ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                conteudo = render_mascara(mascara, ticket)
+                Encaminhamento.objects.create(
+                    ticket=ticket,
+                    mascara=mascara,
+                    destino=mascara.destino,
+                    conteudo=conteudo,
+                    criado_por=request.user,
+                )
+                ticket.status = StatusTicket.ENCAMINHADO
+                ticket.destino_encaminhamento = mascara.destino
+                if not ticket.primeiro_atendimento_em:
+                    ticket.primeiro_atendimento_em = timezone.now()
+                ticket.atendente = ticket.atendente or request.user
+                ticket.save()
             return render(
                 request,
                 "tickets/mascara_resultado.html",
@@ -1814,11 +1855,32 @@ def _periodo_dashboard(request: HttpRequest, hoje: date) -> tuple[str, date | No
     return periodo, de, ate
 
 
+def _dashboard_cache_key(user, params) -> str:
+    """Chave estável por usuário + filtros (TTL curto evita KPI stale)."""
+    partes = [
+        str(getattr(user, "pk", 0) or 0),
+        str(params.get("de") or ""),
+        str(params.get("ate") or ""),
+        str(params.get("parceiro") or ""),
+        str(params.get("especialista") or ""),
+        str(params.get("status") or ""),
+        str(params.get("periodo") or ""),
+    ]
+    digest = hashlib.sha256("|".join(partes).encode("utf-8")).hexdigest()[:24]
+    return f"dash:v1:{digest}"
+
+
 @login_required
 @require_GET
 def dashboard_dados(request: HttpRequest) -> JsonResponse:
-    """API JSON do dashboard gerencial (filtros + KPIs + séries)."""
-    return JsonResponse(montar_dashboard(request.user, request.GET))
+    """API JSON do dashboard gerencial (filtros + KPIs + séries) com cache 5–10 min."""
+    ttl = int(getattr(settings, "DASHBOARD_CACHE_TTL", 300) or 300)
+    key = _dashboard_cache_key(request.user, request.GET)
+    payload = cache.get(key)
+    if payload is None:
+        payload = montar_dashboard(request.user, request.GET)
+        cache.set(key, payload, ttl)
+    return JsonResponse(payload)
 
 
 @login_required
