@@ -2,46 +2,46 @@
 {{ demanda_schema|json_script:"demanda-schema" }}
 <div class="panel demanda-panel" style="max-width:100%">
   <div class="panel-b">
-    <p class="help demanda-hint" data-tipo-hint style="margin-top:0">Selecione o tipo da demanda para ver só os campos necessários.</p>
-    <form method="post" enctype="multipart/form-data" class="form-grid form-grid-fluid demanda-form-enterprise" data-demanda-form data-demanda-draft-key="nio_demanda_draft_v1">
+    <p class="help demanda-hint" data-tipo-hint>Selecione o tipo da demanda para ver só os campos necessários.</p>
+    <form method="post" enctype="multipart/form-data" class="demanda-form-enterprise" data-demanda-form data-demanda-draft-key="nio_demanda_draft_v1">
       {% csrf_token %}
 
-      <fieldset class="demanda-fieldset full" data-section="identificacao">
+      <fieldset class="demanda-fieldset" data-section="identificacao">
         <legend>Identificação</legend>
         <div class="demanda-fieldset-grid">
           {% for field in form %}
             {% if field.name == 'parceiro' or field.name == 'tipo' %}
-            <div class="demanda-field" data-field="{{ field.name }}">
+            <div class="demanda-field demanda-field--md" data-field="{{ field.name }}">
               <label for="{{ field.id_for_label }}">{{ field.label }}</label>
               {{ field }}
-              {% if field.errors %}<div class="help" style="color:var(--danger)">{{ field.errors|striptags }}</div>{% endif %}
+              {% if field.errors %}<div class="help demanda-help-error">{{ field.errors|striptags }}</div>{% endif %}
             </div>
             {% endif %}
           {% endfor %}
         </div>
       </fieldset>
 
-      <fieldset class="demanda-fieldset full demanda-campos-dinamicos" data-section="detalhes" hidden>
+      <fieldset class="demanda-fieldset demanda-campos-dinamicos" data-section="detalhes" hidden>
         <legend>Dados da demanda</legend>
         <div class="demanda-fieldset-grid">
           {% for field in form %}
             {% if field.name != 'parceiro' and field.name != 'tipo' and field.name != 'evidencias' %}
             <div
-              class="demanda-field{% if field.name == 'descricao' or field.name == 'observacoes' or field.name == 'endereco_completo' or field.name == 'motivo_reparo' or field.name == 'tipo_pendencia' or field.name == 'variacao_sem_slot' %} full{% endif %}"
+              class="demanda-field{% if field.name == 'descricao' or field.name == 'observacoes' or field.name == 'endereco_completo' or field.name == 'motivo_reparo' or field.name == 'tipo_pendencia' or field.name == 'variacao_sem_slot' %} demanda-field--full{% elif field.name == 'cep' or field.name == 'numero_fachada' or field.name == 'uf' or field.name == 'complemento' or field.name == 'turno' or field.name == 'turno_alternativo' or field.name == 'tt' or field.name == 'tt_vendedor' or field.name == 'tt_backoffice' or field.name == 'sa' or field.name == 'rg' or field.name == 'data_desejada' or field.name == 'data_instalacao' or field.name == 'data_alternativa' or field.name == 'solicitante_contato' or field.name == 'recorrencia' %} demanda-field--sm{% else %} demanda-field--md{% endif %}"
               data-field="{{ field.name }}"
               hidden
             >
               <label for="{{ field.id_for_label }}">{{ field.label }}</label>
               {{ field }}
-              {% if field.name == 'cep' %}<div class="help">ViaCEP preenche o endereço ao sair do campo.</div>{% endif %}
-              {% if field.errors %}<div class="help" style="color:var(--danger)">{{ field.errors|striptags }}</div>{% endif %}
+              {% if field.name == 'cep' %}<div class="help demanda-help">ViaCEP preenche o endereço ao sair do campo.</div>{% endif %}
+              {% if field.errors %}<div class="help demanda-help-error">{{ field.errors|striptags }}</div>{% endif %}
             </div>
             {% endif %}
           {% endfor %}
         </div>
       </fieldset>
 
-      <fieldset class="demanda-fieldset full" data-section="anexos" data-field="evidencias" hidden>
+      <fieldset class="demanda-fieldset" data-section="anexos" data-field="evidencias" hidden>
         <legend>Evidências / anexos</legend>
         {% for field in form %}
           {% if field.name == 'evidencias' %}
@@ -49,27 +49,29 @@
               <label class="demanda-sr-only" for="{{ field.id_for_label }}">{{ field.label }}</label>
               <div class="demanda-dropzone" data-dropzone tabindex="0" role="button" aria-label="Área para anexar evidências">
                 <div class="demanda-dropzone-icon" aria-hidden="true">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                     <path d="M12 16V7"/><path d="M8.5 10.5 12 7l3.5 3.5"/>
                     <path d="M20 16.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1.5"/>
                   </svg>
                 </div>
-                <p class="demanda-dropzone-title">Arraste arquivos aqui</p>
-                <p class="demanda-dropzone-sub">ou clique para selecionar · PDF, imagens ou documentos</p>
+                <div class="demanda-dropzone-copy">
+                  <p class="demanda-dropzone-title">Arraste arquivos ou clique para selecionar</p>
+                  <p class="demanda-dropzone-sub">PDF, imagens ou documentos</p>
+                </div>
                 <div class="demanda-file-input-host">{{ field }}</div>
               </div>
               <ul class="demanda-file-chips" data-file-chips aria-live="polite"></ul>
-              {% if field.errors %}<div class="help" style="color:var(--danger)">{{ field.errors|striptags }}</div>{% endif %}
+              {% if field.errors %}<div class="help demanda-help-error">{{ field.errors|striptags }}</div>{% endif %}
             </div>
           {% endif %}
         {% endfor %}
       </fieldset>
 
-      <div class="full form-actions-sticky">
+      <div class="demanda-actions">
         {% if cancel_url %}
-          <a class="btn btn-secondary" href="{% url cancel_url %}">Cancelar</a>
+          <a class="btn btn-secondary demanda-btn" href="{% url cancel_url %}">Cancelar</a>
         {% endif %}
-        <button class="btn btn-primary demanda-submit" type="submit" data-submit-btn>
+        <button class="btn btn-primary demanda-submit demanda-btn" type="submit" data-submit-btn>
           <span class="demanda-submit-label">{{ submit_label }}</span>
           <span class="demanda-spinner" aria-hidden="true" hidden></span>
         </button>

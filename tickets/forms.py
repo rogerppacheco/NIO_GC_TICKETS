@@ -560,9 +560,9 @@ class TicketCreateForm(forms.ModelForm):
             "data_desejada": forms.DateInput(attrs={"type": "date"}),
             "data_instalacao": forms.DateInput(attrs={"type": "date"}),
             "data_alternativa": forms.DateInput(attrs={"type": "date"}),
-            "descricao": forms.Textarea(attrs={"rows": 3, "placeholder": "Descreva em poucas linhas"}),
+            "descricao": forms.Textarea(attrs={"rows": 2, "placeholder": "Descreva em poucas linhas"}),
             "observacoes": forms.Textarea(
-                attrs={"rows": 3, "placeholder": "Complemente se precisar"}
+                attrs={"rows": 2, "placeholder": "Complemente se precisar"}
             ),
             "uf": forms.TextInput(attrs={"maxlength": "2", "placeholder": "UF"}),
             "endereco_completo": forms.TextInput(
