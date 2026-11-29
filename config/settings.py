@@ -246,6 +246,14 @@ CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # Em modo eager não precisa conectar no broker (evita warning de hostname).
 CELERY_BROKER_URL = CELERY_BROKER_URL if not _CELERY_EAGER else "memory://"
+# Beat schedule também em config/celery.py (fonte canônica ao subir o processo beat).
+CELERY_BEAT_SCHEDULE = {
+    "monitorar-slas-tickets-a-cada-5-min": {
+        "task": "tickets.monitorar_slas_tickets",
+        "schedule": 300.0,
+        "options": {"expires": 240},
+    },
+}
 
 # --- Sentry (erros 500 + performance tracing) ---
 SENTRY_DSN = (os.environ.get("SENTRY_DSN") or "").strip()

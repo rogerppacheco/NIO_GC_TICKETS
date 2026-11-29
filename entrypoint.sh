@@ -22,6 +22,11 @@ ROLE=${SERVICE_ROLE:-web}
 python manage.py migrate --noinput
 python manage.py createcachetable
 
+if [ "$ROLE" = "beat" ] || [ "$ROLE" = "celery-beat" ]; then
+  echo "starting celery beat (SLA monitor a cada 5 min)"
+  exec celery -A config beat --loglevel=${CELERY_LOGLEVEL:-info}
+fi
+
 if [ "$ROLE" = "worker" ] || [ "$ROLE" = "celery" ]; then
   CONCURRENCY=${CELERY_CONCURRENCY:-2}
   echo "starting celery worker (concurrency=${CONCURRENCY})"

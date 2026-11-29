@@ -357,6 +357,12 @@ class Ticket(models.Model):
         blank=True,
         help_text="Tempo entre clicar em Responder e Salvar resposta (primeira vez).",
     )
+    alerta_sla_enviado = models.BooleanField(
+        "Alerta de SLA enviado",
+        default=False,
+        db_index=True,
+        help_text="Evita reenvio do alerta de violação de SLA para a gerência.",
+    )
     avaliacao_retorno = models.PositiveSmallIntegerField(
         "Nota do retorno (CSAT)",
         null=True,
@@ -481,6 +487,31 @@ class Ticket(models.Model):
             StatusTicket.FECHADO,
             StatusTicket.CANCELADO,
         }
+
+    # --- SLA dinâmico (Fase 4) ---
+    SLA_CRITICO_SEGUNDOS = 15 * 60   # Elite / Urgente / Alta
+    SLA_NORMAL_SEGUNDOS = 2 * 3600  # Normal / Baixa
+
+    @property
+    def prioridade_critica_sla(self) -> bool:
+        """Elite (tipo) ou prioridade Urgente/Alta → SLA de 15 minutos."""
+        if self.prioridade in {Prioridade.URGENTE, Prioridade.ALTA}:
+            return True
+        return self.tipo == TipoDemanda.PRIORIDADE_ELITE
+
+    @property
+    def sla_limite_segundos(self) -> int:
+        return self.SLA_CRITICO_SEGUNDOS if self.prioridade_critica_sla else self.SLA_NORMAL_SEGUNDOS
+
+    @property
+    def is_sla_violado(self) -> bool:
+        """True se Novo/Em análise e o tempo desde criado_em passou do limite do SLA."""
+        if self.status not in {StatusTicket.NOVO, StatusTicket.EM_ANALISE}:
+            return False
+        if not self.criado_em:
+            return False
+        idade = (timezone.now() - self.criado_em).total_seconds()
+        return idade > self.sla_limite_segundos
 
 
 class Mensagem(models.Model):

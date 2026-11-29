@@ -536,6 +536,32 @@ body.page-fila .messages li {
 .wrap-fila .table tbody tr:nth-child(even) { background: #f7faf9; }
 .wrap-fila .table tbody tr:hover { background: #eef6f3; }
 .wrap-fila .table tbody tr:hover .protocolo { text-decoration: underline; }
+
+/* Fase 4 — destaque visual de SLA violado */
+.wrap-fila .table tbody tr.sla-violado {
+  background: #fef3f2;
+  box-shadow: inset 3px 0 0 var(--color-danger);
+}
+.wrap-fila .table tbody tr.sla-violado:nth-child(even) { background: #fdeceb; }
+.wrap-fila .table tbody tr.sla-violado:hover { background: #fce8e6; }
+.wrap-fila .pill.sla-alerta {
+  background: #fef3f2;
+  color: var(--color-danger);
+  border-color: #f3c6c2;
+  font-weight: 800;
+  animation: sla-pulse 1.6s ease-in-out infinite;
+}
+.wrap-fila .pill.sla-pill {
+  animation: sla-pulse 1.6s ease-in-out infinite;
+}
+@keyframes sla-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(180, 35, 24, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(180, 35, 24, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wrap-fila .pill.sla-alerta,
+  .wrap-fila .pill.sla-pill { animation: none; }
+}
 .wrap-fila .col-proto { width: 7.1rem; }
 .wrap-fila .col-pdv { width: 8%; }
 .wrap-fila .col-tipo { width: 12%; }

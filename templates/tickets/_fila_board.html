@@ -33,7 +33,8 @@
       </thead>
       <tbody>
         {% for t in tickets %}
-        <tr>
+        <tr class="{% if t.is_sla_violado %}sla-violado{% endif %}"
+            {% if t.is_sla_violado %}title="SLA estourado — priorize este atendimento"{% endif %}>
           <td><a class="protocolo" href="{% url 'ticket_detalhe' t.protocolo %}">{{ t.protocolo }}</a></td>
           <td>{{ t.parceiro.nome }}</td>
           <td class="cell-clip" title="{{ t.get_tipo_display }}">{{ t.get_tipo_display }}</td>
@@ -45,7 +46,8 @@
             {% endif %}
           </td>
           <td>
-            <span class="pill {{ t.status }}">{{ t.get_status_display }}</span>
+            <span class="pill {{ t.status }}{% if t.is_sla_violado %} sla-pill{% endif %}">{{ t.get_status_display }}</span>
+            {% if t.is_sla_violado %}<span class="pill sla-alerta" title="SLA violado">SLA</span>{% endif %}
             {% if t.reincidente %}<span class="pill reincidente">Reincidente</span>{% endif %}
             {% if t.avaliacao_retorno %}<span class="pill csat">{{ t.avaliacao_retorno }}/5</span>{% endif %}
           </td>

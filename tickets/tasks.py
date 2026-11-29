@@ -137,3 +137,120 @@ def enfileirar_notificacoes_ticket_criado(ticket_id: int, ator_id: int | None = 
     """API estável para as views: alerta rápido + pacote completo de notificações."""
     notificar_novo_ticket_whatsapp.delay(ticket_id)
     return notificar_ticket_criado.delay(ticket_id, ator_id)
+
+
+def _jids_gerencia_do_ticket(ticket) -> list[tuple[str, str]]:
+    """WhatsApps da gerência responsável (mesmo recorte do especialista do PDV)."""
+    from gestao.messaging.envio import whatsapp_do_usuario
+
+    from .acesso import gerencia_de
+    from .models import PerfilStaff
+
+    spec = ticket.parceiro.especialista if ticket.parceiro_id else None
+    gerencia = gerencia_de(spec) if spec else ""
+    qs = (
+        get_user_model()
+        .objects.filter(is_active=True, perfil_staff__papel=PerfilStaff.Papel.GERENCIA)
+        .select_related("perfil_staff")
+    )
+    if gerencia:
+        qs = qs.filter(perfil_staff__gerencia__iexact=gerencia)
+
+    destinos: list[tuple[str, str]] = []
+    vistos: set[str] = set()
+    for user in qs:
+        perfil = getattr(user, "perfil_staff", None)
+        info = perfil.obter_destino_mascara() if perfil else {}
+        jid = (info.get("jid") or whatsapp_do_usuario(user) or "").strip()
+        if not jid or jid in vistos:
+            continue
+        vistos.add(jid)
+        nome = (user.get_full_name() or user.username).strip()
+        destinos.append((jid, nome))
+    return destinos
+
+
+@shared_task(
+    bind=True,
+    name="tickets.monitorar_slas_tickets",
+    soft_time_limit=110,
+    time_limit=150,
+)
+def monitorar_slas_tickets(self) -> dict:
+    """Varre tickets Novo/Em análise com SLA estourado e alerta a gerência (1x)."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+    from gestao.messaging.syncwa import enviar_texto, syncwa_configurado
+
+    from .models import StatusTicket, Ticket
+
+    agora = timezone.now()
+    # Candidatos: pelo menos 15 min (menor limiar). is_sla_violado filtra o resto.
+    qs = (
+        Ticket.objects.filter(
+            status__in=[StatusTicket.NOVO, StatusTicket.EM_ANALISE],
+            alerta_sla_enviado=False,
+            criado_em__lte=agora - timedelta(seconds=Ticket.SLA_CRITICO_SEGUNDOS),
+        )
+        .select_related(
+            "parceiro",
+            "parceiro__especialista",
+            "parceiro__especialista__perfil_staff",
+        )
+        .order_by("criado_em")[:200]
+    )
+
+    sync_ok = syncwa_configurado()
+    enviados = 0
+    marcados = 0
+    erros = 0
+
+    for ticket in qs:
+        if not ticket.is_sla_violado:
+            continue
+
+        parceiro = ticket.parceiro.nome if ticket.parceiro else "—"
+        minutos = int((agora - ticket.criado_em).total_seconds() // 60)
+        limite_min = ticket.sla_limite_segundos // 60
+        texto = (
+            f"⏰ *SLA violado*\n"
+            f"Protocolo: *{ticket.protocolo}*\n"
+            f"Tipo: {ticket.get_tipo_display()}\n"
+            f"Parceiro: {parceiro}\n"
+            f"Status: {ticket.get_status_display()}\n"
+            f"Prioridade: {ticket.get_prioridade_display()}\n"
+            f"Aberto há *{minutos} min* (limite {limite_min} min)."
+        )
+
+        if sync_ok:
+            for jid, nome in _jids_gerencia_do_ticket(ticket):
+                resp = enviar_texto(jid, texto)
+                if resp.ok:
+                    enviados += 1
+                    logger.info(
+                        "SLA alerta protocolo=%s gerencia=%s",
+                        ticket.protocolo,
+                        nome,
+                    )
+                else:
+                    erros += 1
+                    logger.warning(
+                        "SLA alerta falhou protocolo=%s jid=%s: %s",
+                        ticket.protocolo,
+                        jid,
+                        getattr(resp, "error", ""),
+                    )
+        else:
+            logger.info(
+                "SLA violado protocolo=%s (SyncWA off — só marca flag)",
+                ticket.protocolo,
+            )
+
+        ticket.alerta_sla_enviado = True
+        ticket.save(update_fields=["alerta_sla_enviado", "atualizado_em"])
+        marcados += 1
+
+    resultado = {"ok": True, "marcados": marcados, "enviados": enviados, "erros": erros}
+    logger.info("monitorar_slas_tickets %s", resultado)
+    return resultado

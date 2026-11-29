@@ -65,4 +65,11 @@ Custom Domain do R2 exige zona DNS na mesma conta Cloudflare. Produção usa
 `<img src>` e links diretos **não** exigem cabeçalhos CORS no Django — o browser só precisa
 conseguir baixar o host do custom domain (whitelist de firewall).
 
+### Celery Beat (SLA)
+
+O monitoramento de SLA roda a cada 5 minutos via Celery Beat (`tickets.monitorar_slas_tickets`).
+Suba um serviço com `SERVICE_ROLE=beat` (mesmo image/repo do worker) apontando para o Redis.
+
+Limites: **15 min** (Elite / prioridade Urgente ou Alta) e **2 h** (Normal/Baixa), só em status Novo ou Em análise.
+
 O `entrypoint.sh` cria o schema e roda migrations automaticamente.
