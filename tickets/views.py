@@ -227,6 +227,16 @@ def home(request: HttpRequest) -> HttpResponse:
     return render(request, "tickets/landing.html")
 
 
+@require_GET
+def session_keep_alive(request: HttpRequest) -> HttpResponse:
+    """Ping leve: mantém a sessão (middleware atualiza `_last_activity`)."""
+    if not request.user.is_authenticated:
+        from .middleware import _redir
+
+        return _redir(request, "login")
+    return HttpResponse(status=200, content=b"ok")
+
+
 @login_required
 def portal_inicio(request: HttpRequest) -> HttpResponse:
     pdv = parceiro_de(request.user)

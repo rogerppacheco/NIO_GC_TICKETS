@@ -15,6 +15,7 @@ from . import (
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("session/keep-alive/", views.session_keep_alive, name="session_keep_alive"),
     path("login/", views.StaffLoginView.as_view(), name="login"),
     path("logout/", views.StaffLogoutView.as_view(), name="logout"),
     path("perfil/", views.meu_perfil, name="meu_perfil"),

@@ -124,6 +124,33 @@
   {% endif %}
   {% block extra_js %}{% endblock %}
   <script src="{% static 'js/shell.js' %}"></script>
+  {% if user.is_authenticated %}
+  {# Keep-alive: renova atividade da sessão a cada 5 min enquanto a aba estiver aberta. #}
+  <div id="session-keep-alive"
+       hx-get="{% url 'session_keep_alive' %}"
+       hx-trigger="every 300s"
+       hx-swap="none"
+       hidden
+       aria-hidden="true"></div>
+  <script>
+    (function () {
+      /* Fallback fetch se HTMX não carregar; respeita aba em background. */
+      var url = "{% url 'session_keep_alive' %}";
+      var INTERVALO = 300000;
+      setInterval(function () {
+        if (document.visibilityState === "hidden") return;
+        if (window.htmx) return; /* HTMX já dispara o ping */
+        fetch(url, { credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } })
+          .then(function (r) {
+            if (r.status === 401 || r.status === 403) {
+              window.location.href = "{% url 'login' %}";
+            }
+          })
+          .catch(function () {});
+      }, INTERVALO);
+    })();
+  </script>
+  {% endif %}
   </div>
 </body>
 </html>

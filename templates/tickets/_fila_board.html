@@ -1,5 +1,11 @@
-{# Fragmento HTMX: tabela + paginação da fila #}
-<div class="panel fila-board" id="fila-board" aria-live="polite">
+{# Fragmento HTMX: tabela + paginação da fila (polling a cada 60s com os filtros atuais). #}
+<div class="panel fila-board" id="fila-board" aria-live="polite"
+     hx-get="{% url 'fila' %}"
+     hx-trigger="every 60s"
+     hx-include="#fila-filtros"
+     hx-target="this"
+     hx-swap="outerHTML"
+     hx-indicator="#fila-htmx-indicator">
   {% if page_obj and paginator.num_pages > 1 %}
   <p class="help fila-limite">
     Página {{ page_obj.number }} de {{ paginator.num_pages }}
