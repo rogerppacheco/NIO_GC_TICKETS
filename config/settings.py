@@ -247,7 +247,6 @@ if SENTRY_DSN and not TESTING:
             RedisIntegration(),
         ],
         traces_sample_rate=max(0.0, min(1.0, SENTRY_TRACES_SAMPLE_RATE)),
-        send_default_pii=False,
         environment=(
             os.environ.get("SENTRY_ENVIRONMENT")
             or os.environ.get("RAILWAY_ENVIRONMENT_NAME")
