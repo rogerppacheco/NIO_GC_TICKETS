@@ -1,17 +1,22 @@
 """Exportação executiva de evolução (Dashboard + Base) via pandas/xlsxwriter."""
 from __future__ import annotations
 
+import logging
+import math
 from datetime import date, datetime, time
 from io import BytesIO
 from typing import Any
 
 import pandas as pd
+import xlsxwriter
 from django.http import HttpResponse
 from django.utils import timezone
 
 from .acesso import tem_acesso_interno
 from .evolucao import _qs_sem_duplicados, _rotulo_mes
 from .models import StatusTicket, formatar_duracao
+
+logger = logging.getLogger(__name__)
 
 MESES_JANELA = 6
 BRAND = "#0F6B5C"
@@ -101,37 +106,63 @@ def _qs_base(user, meses: int = MESES_JANELA):
     )
 
 
+def _excel_scalar(val: Any) -> Any:
+    """Converte NaN/NaT/numpy para tipos nativos aceitos pelo xlsxwriter."""
+    if val is None:
+        return None
+    try:
+        if pd.isna(val):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+        return None
+    # numpy scalar → Python
+    if hasattr(val, "item") and not isinstance(val, (bytes, str, datetime, date)):
+        try:
+            return val.item()
+        except (ValueError, AttributeError):
+            pass
+    if isinstance(val, datetime):
+        return val.replace(tzinfo=None) if val.tzinfo else val
+    return val
+
+
 def _dataframe_tickets(qs) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
     for t in qs.iterator(chunk_size=500):
-        esp = t.parceiro.especialista if t.parceiro_id else None
-        criado = timezone.localtime(t.criado_em) if t.criado_em else None
-        resolvido = timezone.localtime(t.resolvido_em) if t.resolvido_em else None
-        mes_ref = criado.date().replace(day=1) if criado else None
-        segs = t.tempo_retorno_segundos
-        rows.append(
-            {
-                "Protocolo": t.protocolo or "",
-                "Tipo": t.get_tipo_display() or "",
-                "Status": t.get_status_display() or "",
-                "Prioridade": t.get_prioridade_display() or "",
-                "PDV": t.parceiro.codigo_pdv if t.parceiro_id else "",
-                "Parceiro": t.parceiro.nome if t.parceiro_id else "",
-                "Especialista": _nome_user(esp),
-                "Gerencia": _gerencia_user(esp),
-                "ANOMES": criado.strftime("%Y%m") if criado else "",
-                "MesLabel": _rotulo_mes(mes_ref) if mes_ref else "",
-                "CriadoEm": criado.replace(tzinfo=None) if criado else None,
-                "ResolvidoEm": resolvido.replace(tzinfo=None) if resolvido else None,
-                "Avaliacao": t.avaliacao_retorno if t.avaliacao_retorno is not None else None,
-                "Reincidente": "Sim" if t.reincidente else "Não",
-                "TempoRetorno": formatar_duracao(segs) if segs is not None else "",
-                "TempoRetornoSegundos": int(segs) if segs is not None else None,
-                "Atendente": _nome_user(t.atendente),
-                "Resultado": t.resultado_status or "",
-                "Pedido": t.pedido or "",
-            }
-        )
+        try:
+            esp = t.parceiro.especialista if t.parceiro_id else None
+            criado = timezone.localtime(t.criado_em) if t.criado_em else None
+            resolvido = timezone.localtime(t.resolvido_em) if t.resolvido_em else None
+            mes_ref = criado.date().replace(day=1) if criado else None
+            segs = t.tempo_retorno_segundos
+            rows.append(
+                {
+                    "Protocolo": t.protocolo or "",
+                    "Tipo": t.get_tipo_display() or "",
+                    "Status": t.get_status_display() or "",
+                    "Prioridade": t.get_prioridade_display() or "",
+                    "PDV": t.parceiro.codigo_pdv if t.parceiro_id else "",
+                    "Parceiro": t.parceiro.nome if t.parceiro_id else "",
+                    "Especialista": _nome_user(esp),
+                    "Gerencia": _gerencia_user(esp),
+                    "ANOMES": criado.strftime("%Y%m") if criado else "",
+                    "MesLabel": _rotulo_mes(mes_ref) if mes_ref else "",
+                    "CriadoEm": criado.replace(tzinfo=None) if criado else None,
+                    "ResolvidoEm": resolvido.replace(tzinfo=None) if resolvido else None,
+                    "Avaliacao": t.avaliacao_retorno if t.avaliacao_retorno is not None else None,
+                    "Reincidente": "Sim" if t.reincidente else "Não",
+                    "TempoRetorno": formatar_duracao(segs) if segs is not None else "",
+                    "TempoRetornoSegundos": int(segs) if segs is not None else None,
+                    "Atendente": _nome_user(t.atendente),
+                    "Resultado": t.resultado_status or "",
+                    "Pedido": t.pedido or "",
+                }
+            )
+        except Exception:
+            logger.exception("Falha ao montar linha do ticket id=%s", getattr(t, "pk", "?"))
+            continue
     if not rows:
         return pd.DataFrame(columns=BASE_COLUMNS)
     return pd.DataFrame(rows, columns=BASE_COLUMNS)
@@ -493,12 +524,10 @@ def _write_base(workbook, df: pd.DataFrame):
         last_row = 1
     else:
         for r_i, row in enumerate(df.itertuples(index=False), start=1):
-            for c_i, val in enumerate(row):
+            for c_i, raw in enumerate(row):
                 col = BASE_COLUMNS[c_i]
-                if val is None or val == "" or (isinstance(val, float) and pd.isna(val)):
-                    ws.write_blank(r_i, c_i, None, cell_fmt)
-                    continue
-                if pd.isna(val):
+                val = _excel_scalar(raw)
+                if val is None or val == "":
                     ws.write_blank(r_i, c_i, None, cell_fmt)
                     continue
                 if col in ("CriadoEm", "ResolvidoEm") and isinstance(val, datetime):
@@ -508,8 +537,10 @@ def _write_base(workbook, df: pd.DataFrame):
                         ws.write_number(r_i, c_i, float(val), num_fmt)
                     except (TypeError, ValueError):
                         ws.write(r_i, c_i, str(val), cell_fmt)
+                elif isinstance(val, (int, float)) and not isinstance(val, bool):
+                    ws.write_number(r_i, c_i, float(val), num_fmt)
                 else:
-                    ws.write(r_i, c_i, val if not isinstance(val, float) else str(val), cell_fmt)
+                    ws.write(r_i, c_i, str(val), cell_fmt)
         last_row = n
 
     # Tabela oficial Excel
@@ -589,8 +620,8 @@ def gerar_excel_evolucao(user, meses: int | str | None = MESES_JANELA) -> BytesI
             periodo_label = f"{ordenado.iloc[0]['MesLabel']} a {ordenado.iloc[-1]['MesLabel']}"
 
     buf = BytesIO()
-    with pd.ExcelWriter(buf, engine="xlsxwriter") as writer:
-        workbook = writer.book
+    workbook = xlsxwriter.Workbook(buf, {"in_memory": True, "strings_to_urls": False})
+    try:
         _write_dashboard(
             workbook,
             df=df,
@@ -601,10 +632,8 @@ def gerar_excel_evolucao(user, meses: int | str | None = MESES_JANELA) -> BytesI
             janela=janela,
         )
         _write_base(workbook, df)
-        # pandas pode criar Sheet1 vazia em algumas versões
-        sheet1 = workbook.get_worksheet_by_name("Sheet1")
-        if sheet1 is not None:
-            sheet1.hide()
+    finally:
+        workbook.close()
 
     buf.seek(0)
     return buf
@@ -617,7 +646,11 @@ def gerar_workbook_evolucao(user, meses: int | str | None = MESES_JANELA):
 
 
 def resposta_excel_evolucao(user, meses: int | str | None = MESES_JANELA) -> HttpResponse | None:
-    buf = gerar_excel_evolucao(user, meses=meses)
+    try:
+        buf = gerar_excel_evolucao(user, meses=meses)
+    except Exception:
+        logger.exception("Falha ao gerar Excel de evolução")
+        raise
     if buf is None:
         return None
     stamp = timezone.localtime().strftime("%Y%m%d_%H%M")
