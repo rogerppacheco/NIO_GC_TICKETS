@@ -1,9 +1,9 @@
-{% load static %}
+{% load static tickets_extras %}
 {{ demanda_schema|json_script:"demanda-schema" }}
 <div class="panel demanda-panel" style="max-width:100%">
   <div class="panel-b">
     <p class="help demanda-hint" data-tipo-hint>Selecione o tipo da demanda para ver só os campos necessários.</p>
-    <form method="post" enctype="multipart/form-data" class="demanda-form-enterprise" data-demanda-form data-demanda-draft-key="nio_demanda_draft_v1">
+    <form method="post" enctype="multipart/form-data" class="demanda-form-enterprise demanda-form-ultra" data-demanda-form data-demanda-draft-key="nio_demanda_draft_v1">
       {% csrf_token %}
 
       <fieldset class="demanda-fieldset" data-section="identificacao">
@@ -11,7 +11,7 @@
         <div class="demanda-fieldset-grid">
           {% for field in form %}
             {% if field.name == 'parceiro' or field.name == 'tipo' %}
-            <div class="demanda-field demanda-field--md" data-field="{{ field.name }}">
+            <div class="demanda-field col-span-{{ field.name|demanda_col_span }}" data-field="{{ field.name }}">
               <label for="{{ field.id_for_label }}">{{ field.label }}</label>
               {{ field }}
               {% if field.errors %}<div class="help demanda-help-error">{{ field.errors|striptags }}</div>{% endif %}
@@ -27,7 +27,7 @@
           {% for field in form %}
             {% if field.name != 'parceiro' and field.name != 'tipo' and field.name != 'evidencias' %}
             <div
-              class="demanda-field{% if field.name == 'descricao' or field.name == 'observacoes' or field.name == 'endereco_completo' or field.name == 'motivo_reparo' or field.name == 'tipo_pendencia' or field.name == 'variacao_sem_slot' %} demanda-field--full{% elif field.name == 'cep' or field.name == 'numero_fachada' or field.name == 'uf' or field.name == 'complemento' or field.name == 'turno' or field.name == 'turno_alternativo' or field.name == 'tt' or field.name == 'tt_vendedor' or field.name == 'tt_backoffice' or field.name == 'sa' or field.name == 'rg' or field.name == 'data_desejada' or field.name == 'data_instalacao' or field.name == 'data_alternativa' or field.name == 'solicitante_contato' or field.name == 'recorrencia' %} demanda-field--sm{% else %} demanda-field--md{% endif %}"
+              class="demanda-field col-span-{{ field.name|demanda_col_span }}"
               data-field="{{ field.name }}"
               hidden
             >
@@ -49,7 +49,7 @@
               <label class="demanda-sr-only" for="{{ field.id_for_label }}">{{ field.label }}</label>
               <div class="demanda-dropzone" data-dropzone tabindex="0" role="button" aria-label="Área para anexar evidências">
                 <div class="demanda-dropzone-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                     <path d="M12 16V7"/><path d="M8.5 10.5 12 7l3.5 3.5"/>
                     <path d="M20 16.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1.5"/>
                   </svg>

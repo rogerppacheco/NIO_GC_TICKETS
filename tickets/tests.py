@@ -3829,5 +3829,7 @@ class TicketCriacaoAntiDuplicataTests(TestCase):
         self.assertIn("data-dropzone", corpo)
         self.assertIn("data-submit-btn", corpo)
         self.assertIn("demanda-form-enterprise", corpo)
+        self.assertIn("demanda-form-ultra", corpo)
+        self.assertIn("col-span-6", corpo)
         self.assertIn("nio_demanda_draft_v1", corpo)
 

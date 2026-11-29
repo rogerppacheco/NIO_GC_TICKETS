@@ -60,3 +60,48 @@ def form_field(form, name):
         return form[name]
     except Exception:
         return None
+
+
+# Larguras no grid de 12 colunas do formulário de demanda (ultra densidade).
+_DEMANDA_COL_SPAN = {
+    "parceiro": 6,
+    "tipo": 6,
+    "cep": 2,
+    "numero_fachada": 2,
+    "uf": 2,
+    "sa": 2,
+    "recorrencia": 3,
+    "complemento": 3,
+    "turno": 3,
+    "turno_alternativo": 3,
+    "tt": 3,
+    "tt_vendedor": 3,
+    "tt_backoffice": 3,
+    "rg": 3,
+    "data_desejada": 3,
+    "data_instalacao": 3,
+    "data_alternativa": 3,
+    "solicitante_contato": 3,
+    "pedido": 4,
+    "documento_cliente": 4,
+    "bairro": 4,
+    "cidade": 4,
+    "cargo_acesso": 4,
+    "logradouro": 6,
+    "nome_cliente": 6,
+    "solicitante_nome": 6,
+    "email_solicitante": 6,
+    "tipo_pendencia": 9,
+    "descricao": 12,
+    "observacoes": 12,
+    "endereco_completo": 12,
+    "motivo_reparo": 12,
+    "variacao_sem_slot": 12,
+    "evidencias": 12,
+}
+
+
+@register.filter
+def demanda_col_span(field_name) -> int:
+    """Retorna o span (2–12) do campo no grid denso do formulário de demanda."""
+    return _DEMANDA_COL_SPAN.get(str(field_name or ""), 4)
