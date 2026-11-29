@@ -904,43 +904,49 @@ class FilaFiltroForm(forms.Form):
         label="Busca",
         widget=forms.TextInput(
             attrs={
+                "id": "id_q",
                 "placeholder": "Protocolo, pedido, PDV…",
                 "autocomplete": "off",
                 "class": "fila-search",
+                "aria-label": "Buscar protocolo, pedido ou PDV",
             }
         ),
     )
     status = forms.ChoiceField(
         required=False,
         choices=[("", "Todos status"), ("todos", "Todos")] + list(StatusTicket.choices),
-        widget=forms.Select(attrs={"class": "fila-pick", "aria-label": "Status"}),
+        widget=forms.Select(attrs={"id": "id_status", "class": "fila-pick", "aria-label": "Status"}),
     )
     tipo = forms.ChoiceField(
         required=False,
         choices=[("", "Todos tipos")] + tipos_demanda_ordenados(),
-        widget=forms.Select(attrs={"class": "fila-pick", "aria-label": "Tipo"}),
+        widget=forms.Select(attrs={"id": "id_tipo", "class": "fila-pick", "aria-label": "Tipo"}),
     )
     parceiro = forms.ModelChoiceField(
         required=False,
         queryset=Parceiro.objects.filter(ativo=True),
         empty_label="Todos parceiros",
-        widget=forms.Select(attrs={"class": "fila-pick", "aria-label": "Parceiro"}),
+        widget=forms.Select(attrs={"id": "id_parceiro", "class": "fila-pick", "aria-label": "Parceiro"}),
     )
     gerencia = forms.ChoiceField(
         required=False,
         choices=[("", "Minha gerência")],
-        widget=forms.Select(attrs={"class": "fila-pick", "aria-label": "Gerência"}),
+        widget=forms.Select(attrs={"id": "id_gerencia", "class": "fila-pick", "aria-label": "Gerência"}),
     )
     especialista = forms.ChoiceField(
         required=False,
         choices=[("", "Meus parceiros")],
         label="Especialista",
-        widget=forms.Select(attrs={"class": "fila-pick", "aria-label": "Especialista"}),
+        widget=forms.Select(
+            attrs={"id": "id_especialista", "class": "fila-pick", "aria-label": "Especialista"}
+        ),
     )
     situacao_osab = forms.ChoiceField(
         required=False,
         choices=[("", "Todas situações OSAB")],
-        widget=forms.Select(attrs={"class": "fila-pick", "aria-label": "Situação OSAB"}),
+        widget=forms.Select(
+            attrs={"id": "id_situacao_osab", "class": "fila-pick", "aria-label": "Situação OSAB"}
+        ),
     )
 
     def __init__(

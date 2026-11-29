@@ -541,27 +541,27 @@ def fila(request: HttpRequest) -> HttpResponse:
     page_obj = paginator.get_page(request.GET.get("page") or 1)
     tickets = list(page_obj.object_list)
     _anexar_osab_fila(tickets)
-    return render(
-        request,
-        "tickets/fila.html",
-        {
-            "form": form,
-            "tickets": tickets,
-            "page_obj": page_obj,
-            "paginator": paginator,
-            "abas": abas,
-            "abas_trabalho": [aba for aba in abas if aba["grupo"] == "trabalho"],
-            "abas_arquivo": [aba for aba in abas if aba["grupo"] == "arquivo"],
-            "aba_ativa": aba_ativa,
-            "outras_com_itens": outras_com_itens,
-            "lista_limitada": False,
-            "mostrar_filtro_especialista": True,
-            "filtros_ativos": filtros_ativos,
-            # Relatório pesado: carrega sob demanda via /fila/evolucao/ (não no HTML inicial).
-            "pode_evolucao": tem_acesso_interno(request.user),
-            "evolucao_url": reverse("fila_evolucao"),
-        },
-    )
+    ctx = {
+        "form": form,
+        "tickets": tickets,
+        "page_obj": page_obj,
+        "paginator": paginator,
+        "abas": abas,
+        "abas_trabalho": [aba for aba in abas if aba["grupo"] == "trabalho"],
+        "abas_arquivo": [aba for aba in abas if aba["grupo"] == "arquivo"],
+        "aba_ativa": aba_ativa,
+        "outras_com_itens": outras_com_itens,
+        "lista_limitada": False,
+        "mostrar_filtro_especialista": True,
+        "filtros_ativos": filtros_ativos,
+        # Relatório pesado: carrega sob demanda via /fila/evolucao/ (não no HTML inicial).
+        "pode_evolucao": tem_acesso_interno(request.user),
+        "evolucao_url": reverse("fila_evolucao"),
+    }
+    # HTMX: devolve só o board (tabela + paginação) sem recarregar a página.
+    if request.headers.get("HX-Request") == "true":
+        return render(request, "tickets/_fila_board.html", ctx)
+    return render(request, "tickets/fila.html", ctx)
 
 
 @login_required
@@ -1871,22 +1871,41 @@ def _dashboard_cache_key(user, params) -> str:
     return f"dash:v1:{digest}"
 
 
-@login_required
-@require_GET
-def dashboard_dados(request: HttpRequest) -> JsonResponse:
-    """API JSON do dashboard gerencial (filtros + KPIs + séries) com cache 5–10 min."""
+def _dashboard_payload(request: HttpRequest) -> dict:
     ttl = int(getattr(settings, "DASHBOARD_CACHE_TTL", 300) or 300)
     key = _dashboard_cache_key(request.user, request.GET)
     payload = cache.get(key)
     if payload is None:
         payload = montar_dashboard(request.user, request.GET)
         cache.set(key, payload, ttl)
-    return JsonResponse(payload)
+    return payload
+
+
+@login_required
+@require_GET
+def dashboard_dados(request: HttpRequest) -> JsonResponse:
+    """API JSON do dashboard gerencial (filtros + KPIs + séries) com cache 5–10 min."""
+    return JsonResponse(_dashboard_payload(request))
+
+
+@login_required
+@require_GET
+def dashboard_fragment(request: HttpRequest) -> HttpResponse:
+    """Fragmento HTMX dos KPIs (filtros sem full-page reload)."""
+    payload = _dashboard_payload(request)
+    resp = render(
+        request,
+        "tickets/_dashboard_kpis.html",
+        {"kpis": payload.get("kpis") or {}},
+    )
+    # Dispara recarga dos gráficos ApexCharts no cliente.
+    resp["HX-Trigger"] = '{"dashChartReload": true}'
+    return resp
 
 
 @login_required
 def dashboard(request: HttpRequest) -> HttpResponse:
-    """Shell HTML do dashboard v2 — dados via /dashboard/dados/ (AJAX)."""
+    """Shell HTML do dashboard v2 — KPIs via HTMX; gráficos via /dashboard/dados/."""
     hoje = timezone.localdate()
     periodo, de, ate = _periodo_dashboard(request, hoje)
     if de is None and ate is None:
@@ -1896,6 +1915,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     elif ate is None:
         ate = hoje
     gestor = eh_admin(request.user) or eh_gerencia(request.user)
+    kpis_iniciais = {"total": "—", "pendentes": "—", "tempo_medio_label": "—", "taxa_reincidencia_pct": None}
     return render(
         request,
         "tickets/dashboard.html",
@@ -1904,6 +1924,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
             "periodo_de": de,
             "periodo_ate": ate,
             "mostrar_filtro_especialista": gestor,
+            "kpis": kpis_iniciais,
         },
     )
 

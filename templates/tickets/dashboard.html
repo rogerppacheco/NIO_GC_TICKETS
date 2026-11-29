@@ -23,7 +23,12 @@
     </div>
   </header>
 
-  <form class="dash-v2-filtros" id="dash-filtros" autocomplete="off">
+  <form class="dash-v2-filtros" id="dash-filtros" autocomplete="off"
+        hx-get="{% url 'dashboard_fragment' %}"
+        hx-target="#dash-kpis"
+        hx-swap="outerHTML"
+        hx-trigger="change delay:200ms"
+        hx-indicator="#dash-htmx-indicator">
     <div class="dash-v2-atalhos" role="group" aria-label="Atalhos de período">
       <button type="button" class="dash-v2-chip is-on" data-preset="mes">Este mês</button>
       <button type="button" class="dash-v2-chip" data-preset="7d">7 dias</button>
@@ -59,50 +64,14 @@
       </select>
     </div>
     <button type="button" class="btn btn-ghost" id="dash-limpar">Limpar</button>
+    <span id="dash-htmx-indicator" class="htmx-indicator help" aria-live="polite">Atualizando…</span>
   </form>
 
   <div class="dash-v2-status" id="dash-status-bar" hidden>
     <span id="dash-status-msg"></span>
   </div>
 
-  <div class="dash-v2-kpis" id="dash-kpis" aria-live="polite">
-    <article class="dash-v2-kpi" data-kpi="total">
-      <div class="dash-v2-kpi-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16M8 15v4M12 11v8M16 7v12"/></svg>
-      </div>
-      <div>
-        <span class="dash-v2-kpi-label" title="Total de tickets no período filtrado">Total no período</span>
-        <strong class="dash-v2-kpi-value" id="kpi-total">—</strong>
-      </div>
-    </article>
-    <article class="dash-v2-kpi is-warn" data-kpi="pendentes">
-      <div class="dash-v2-kpi-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l3 2"/></svg>
-      </div>
-      <div>
-        <span class="dash-v2-kpi-label" title="Tickets em Novo, Em análise, Aguardando ou Encaminhado">Pendentes</span>
-        <strong class="dash-v2-kpi-value" id="kpi-pendentes">—</strong>
-      </div>
-    </article>
-    <article class="dash-v2-kpi is-ok" data-kpi="tempo">
-      <div class="dash-v2-kpi-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/></svg>
-      </div>
-      <div>
-        <span class="dash-v2-kpi-label" title="Média de tempo_retorno_segundos dos tickets com retorno registrado">Tempo médio de retorno</span>
-        <strong class="dash-v2-kpi-value" id="kpi-tempo">—</strong>
-      </div>
-    </article>
-    <article class="dash-v2-kpi is-alert" data-kpi="reincidencia">
-      <div class="dash-v2-kpi-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12a8 8 0 0 1 14-5M20 12a8 8 0 0 1-14 5"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
-      </div>
-      <div>
-        <span class="dash-v2-kpi-label" title="Percentual de tickets marcados como reincidente">Taxa de reincidência</span>
-        <strong class="dash-v2-kpi-value" id="kpi-reincidencia">—</strong>
-      </div>
-    </article>
-  </div>
+  {% include "tickets/_dashboard_kpis.html" %}
 
   <div class="dash-v2-grid dash-v2-grid-2">
     <section class="dash-v2-card">

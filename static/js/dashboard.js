@@ -397,13 +397,15 @@
     });
   });
 
-  ["dash-de", "dash-ate", "dash-parceiro", "dash-especialista", "dash-status"].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (!el) return;
-    el.addEventListener("change", function () {
+  // Filtros: HTMX atualiza KPIs; após swap, recarregamos gráficos via JSON.
+  document.body.addEventListener("htmx:afterSwap", function (ev) {
+    if (ev.detail && ev.detail.target && ev.detail.target.id === "dash-kpis") {
       document.querySelectorAll(".dash-v2-chip").forEach(function (b) { b.classList.remove("is-on"); });
       scheduleLoad();
-    });
+    }
+  });
+  document.body.addEventListener("dashChartReload", function () {
+    scheduleLoad();
   });
 
   var btnLimpar = document.getElementById("dash-limpar");

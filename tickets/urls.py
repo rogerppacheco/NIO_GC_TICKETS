@@ -56,6 +56,7 @@ urlpatterns = [
     path("acessos/<int:pk>/resetar/", acessos_views.acesso_resetar, name="acesso_resetar"),
     path("dashboard/", views.dashboard, name="dashboard"),
     path("dashboard/dados/", views.dashboard_dados, name="dashboard_dados"),
+    path("dashboard/fragmento/", views.dashboard_fragment, name="dashboard_fragment"),
     path("fila/", views.fila, name="fila"),
     path("fila/sincronizar-osab/", views.fila_sincronizar_osab, name="fila_sincronizar_osab"),
     path("fila/evolucao.xlsx", views.evolucao_excel, name="evolucao_excel"),

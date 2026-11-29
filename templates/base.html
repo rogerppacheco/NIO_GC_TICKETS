@@ -6,8 +6,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}NIO ESPECIALISTA Tickets{% endblock %}</title>
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
 </head>
 <body class="{% block body_class %}{% endblock %}{% if tem_acesso_interno %} has-app-sidebar{% endif %}">
+  <a class="skip-link" href="#conteudo-principal">Ir para o conteúdo</a>
   {% if tem_acesso_interno %}
     {% include "gestao/_nav_sidebar.html" %}
   {% endif %}
@@ -15,12 +17,12 @@
   <header class="topbar">
     <div class="topbar-inner">
       {% if tem_acesso_interno %}
-      <button type="button" class="sidebar-toggle" id="sidebar-toggle" aria-expanded="true" aria-controls="app-sidebar">Menu</button>
+      <button type="button" class="sidebar-toggle" id="sidebar-toggle" aria-expanded="true" aria-controls="app-sidebar" aria-label="Abrir ou fechar menu lateral">Menu</button>
       {% endif %}
       <a class="brand" href="{% url 'home' %}">
         <span>NIO</span> ESPECIALISTA Tickets
       </a>
-      <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="site-nav">
+      <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Abrir menu de navegação">
         Menu
       </button>
       <nav class="nav" id="site-nav" aria-label="Principal">
@@ -102,9 +104,9 @@
     </div>
   </header>
 
-  <main class="{% block main_class %}wrap{% endblock %}">
+  <main id="conteudo-principal" class="{% block main_class %}wrap{% endblock %}" tabindex="-1">
     {% if messages %}
-      <ul class="messages">
+      <ul class="messages" role="status" aria-live="polite">
         {% for message in messages %}
           <li class="{{ message.tags }}">{{ message }}</li>
         {% endfor %}
@@ -113,7 +115,7 @@
     {% block content %}{% endblock %}
   </main>
   <div id="modal-root">{% block modal %}{% endblock %}</div>
-  <div id="toast-container" aria-live="polite" aria-relevant="additions"></div>
+  <div id="toast-container" aria-live="polite" aria-relevant="additions" aria-atomic="true"></div>
   <script src="{% static 'js/viacep.js' %}"></script>
   <script src="{% static 'js/clipboard.js' %}"></script>
   <script src="{% static 'js/toast.js' %}"></script>
