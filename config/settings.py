@@ -215,11 +215,19 @@ DASHBOARD_CACHE_TTL = int(os.environ.get("DASHBOARD_CACHE_TTL", "300") or "300")
 # Rate limiting (django-ratelimit) — desliga em manage.py test
 import sys
 
-TESTING = "test" in sys.argv or os.environ.get("TESTING", "").lower() in {
-    "1",
-    "true",
-    "yes",
-}
+TESTING = (
+    "test" in sys.argv
+    or any("pytest" in (a or "") for a in sys.argv)
+    or os.environ.get("TESTING", "").lower() in {"1", "true", "yes"}
+)
+# Live server / E2E: ManifestStaticFilesStorage exige collectstatic; em testes usamos storage simples.
+if TESTING:
+    STORAGES = {
+        **STORAGES,
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
 RATELIMIT_ENABLE = (not TESTING) and os.environ.get("RATELIMIT_ENABLE", "true").lower() in {
     "1",
     "true",

@@ -200,7 +200,11 @@
     if (!schema) return;
 
     const tipoSelect = form.querySelector('[name="tipo"]');
-    const hint = form.querySelector("[data-tipo-hint]");
+    // Hint fica fora do <form> (irmão no panel) — busca no painel pai.
+    const panel = form.closest(".demanda-panel") || form.parentElement;
+    const hint =
+      (panel && panel.querySelector("[data-tipo-hint]")) ||
+      document.querySelector("[data-tipo-hint]");
     const rows = Array.from(form.querySelectorAll("[data-field]"));
     const detalhesFs = form.querySelector('[data-section="detalhes"]');
     const draft = initDraft(form);
