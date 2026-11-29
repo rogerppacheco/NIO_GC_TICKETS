@@ -245,6 +245,7 @@
 </div>
 {% endblock %}
 {% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/apexcharts@3.54.1/dist/apexcharts.min.js" defer></script>
 <script>
 (function () {
   const form = document.getElementById("fila-filtros");
@@ -605,6 +606,7 @@
   const btnX = document.getElementById("evolucao-fechar-x");
   const userId = (btnEntendi && btnEntendi.getAttribute("data-evolucao-user")) || "0";
   const cache = {};
+  const chartsByPainel = {};
 
   function chaveDia() {
     const d = new Date();
@@ -648,51 +650,88 @@
     return cache[painelId];
   }
 
-  const chartSerieByPainel = {};
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
 
-  function renderChart(container, serie) {
+  function microCard(label, value, tone, tip) {
+    const cls = tone ? (" is-" + tone) : "";
+    const arrow =
+      tone === "up" ? "↑" : tone === "down" ? "↓" : tone === "alta" ? "↗" : tone === "queda" ? "↘" : "•";
+    return (
+      '<div class="evolucao-micro' + cls + '" title="' + esc(tip || label) + '">' +
+      '<span class="evolucao-micro-ico" aria-hidden="true">' + arrow + "</span>" +
+      '<div><span class="evolucao-micro-l">' + esc(label) + "</span>" +
+      "<strong>" + esc(value) + "</strong></div></div>"
+    );
+  }
+
+  function renderChart(container, serie, painelId) {
     if (!container) return;
     if (serie) container._serie = serie;
     serie = container._serie || serie || [];
+    if (typeof ApexCharts === "undefined") {
+      container.innerHTML = '<p class="help">Carregando gráfico…</p>';
+      return;
+    }
+    const cats = serie.map(function (p) { return p.mes_label || ""; });
     const vals = serie.map(function (p) { return Number(p.n) || 0; });
-    const max = Math.max.apply(null, vals.concat([1]));
-    const rect = container.getBoundingClientRect();
-    const w = Math.max(Math.floor(rect.width) || 0, 280);
-    const h = Math.max(Math.floor(rect.height) || 0, 200);
-    if (w < 40 || h < 40) return;
-    const padL = 46, padR = 14, padT = 30, padB = 40;
-    const innerW = Math.max(w - padL - padR, 40);
-    const innerH = Math.max(h - padT - padB, 40);
-    const n = Math.max(vals.length, 1);
-    const gap = innerW / n;
-
-    let bars = "";
-    let labels = "";
-    let linePts = [];
-    vals.forEach(function (v, i) {
-      const bh = (v / max) * innerH;
-      const x = padL + i * gap + gap * 0.14;
-      const bw = gap * 0.72;
-      const y = padT + innerH - bh;
-      bars += '<rect class="evolucao-bar" x="' + x + '" y="' + y + '" width="' + bw + '" height="' + Math.max(bh, 2) + '" rx="5"></rect>';
-      bars += '<text class="evolucao-bar-n" x="' + (x + bw / 2) + '" y="' + Math.max(y - 6, 14) + '">' + v + "</text>";
-      labels += '<text class="evolucao-bar-m" x="' + (x + bw / 2) + '" y="' + (h - 12) + '">' + ((serie[i] && serie[i].mes_label) || "") + "</text>";
-      linePts.push((x + bw / 2) + "," + y);
+    if (chartsByPainel[painelId]) {
+      try { chartsByPainel[painelId].destroy(); } catch (e) {}
+      chartsByPainel[painelId] = null;
+    }
+    container.innerHTML = "";
+    if (!vals.length) {
+      container.innerHTML = '<p class="help evolucao-chart-empty">Sem série neste tipo.</p>';
+      return;
+    }
+    const chart = new ApexCharts(container, {
+      chart: {
+        type: "line",
+        height: 320,
+        toolbar: { show: false },
+        animations: { enabled: true, speed: 650 },
+        fontFamily: "inherit",
+        parentHeightOffset: 0,
+      },
+      series: [
+        { name: "Tickets", type: "column", data: vals },
+        { name: "Tendência", type: "line", data: vals },
+      ],
+      colors: ["#148f7c", "#0f6b5c"],
+      stroke: { width: [0, 3], curve: "smooth" },
+      plotOptions: {
+        bar: { borderRadius: 6, columnWidth: "48%" },
+      },
+      dataLabels: {
+        enabled: true,
+        enabledOnSeries: [0],
+        style: { fontSize: "11px", fontWeight: 700, colors: ["#334155"] },
+        background: { enabled: false },
+      },
+      markers: { size: 4, strokeWidth: 2, hover: { size: 6 } },
+      xaxis: {
+        categories: cats,
+        labels: { style: { colors: "#64748b", fontSize: "12px" } },
+      },
+      yaxis: {
+        min: 0,
+        forceNiceScale: true,
+        labels: { style: { colors: "#94a3b8", fontSize: "11px" } },
+      },
+      grid: { borderColor: "#e2e8f0", strokeDashArray: 4 },
+      legend: { show: true, position: "top", horizontalAlign: "right" },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: { formatter: function (v) { return v + " tickets"; } },
+      },
     });
-
-    const grid = [0, 0.25, 0.5, 0.75, 1].map(function (t) {
-      const y = padT + innerH * (1 - t);
-      const val = Math.round(max * t);
-      return '<line class="evolucao-gridline" x1="' + padL + '" y1="' + y + '" x2="' + (w - padR) + '" y2="' + y + '"></line>' +
-        '<text class="evolucao-gridn" x="' + (padL - 6) + '" y="' + (y + 3) + '">' + val + "</text>";
-    }).join("");
-
-    container.innerHTML =
-      '<svg viewBox="0 0 ' + w + " " + h + '" width="' + w + '" height="' + h + '" preserveAspectRatio="none">' +
-      grid + bars +
-      '<polyline class="evolucao-line" fill="none" points="' + linePts.join(" ") + '"></polyline>' +
-      labels +
-      "</svg>";
+    chart.render();
+    chartsByPainel[painelId] = chart;
   }
 
   function mostrarSubtab(painelId, subtab) {
@@ -722,15 +761,21 @@
     const insights = box.querySelector(".evolucao-insights");
     const varTxt = item.variacao_pct == null ? "—" : (item.variacao_pct + "%");
     const shareTxt = item.share_ultimo_pct == null ? "—" : (item.share_ultimo_pct + "%");
+    let varTone = "";
+    if (item.variacao_pct != null) {
+      if (item.variacao_pct > 0) varTone = "up";
+      else if (item.variacao_pct < 0) varTone = "down";
+    }
+    const tendTone = item.tendencia === "alta" ? "alta" : item.tendencia === "queda" ? "queda" : "";
     kpis.innerHTML =
-      '<div><span>Último mês</span><strong>' + item.ultimo + "</strong></div>" +
-      '<div><span>Δ vs anterior</span><strong>' + varTxt + "</strong></div>" +
-      '<div><span>Share no mês</span><strong>' + shareTxt + "</strong></div>" +
-      '<div><span>Média mensal</span><strong>' + item.media_mensal + "</strong></div>" +
-      '<div><span>Pico</span><strong>' + item.pico_mes + " (" + item.pico_n + ")</strong></div>" +
-      '<div><span>Tendência</span><strong class="evolucao-tend-label is-' + item.tendencia + '">' + item.tendencia + "</strong></div>";
+      microCard("Último mês", item.ultimo, "", "Volume no mês mais recente") +
+      microCard("Δ vs anterior", varTxt, varTone, "Variação percentual vs mês anterior") +
+      microCard("Share no mês", shareTxt, "", "Participação no total do último mês") +
+      microCard("Média mensal", item.media_mensal, "", "Média no período analisado") +
+      microCard("Pico", item.pico_mes + " (" + item.pico_n + ")", "", "Maior volume mensal") +
+      microCard("Tendência", item.tendencia, tendTone, "Classificação da série no período");
     insights.innerHTML = (item.insights || []).map(function (t) {
-      return "<li>" + t + "</li>";
+      return "<li>" + esc(t) + "</li>";
     }).join("") || "<li class='help'>Sem insights.</li>";
 
     painel.querySelectorAll(".evolucao-row").forEach(function (tr) {
@@ -739,23 +784,27 @@
     const sel = painel.querySelector(".evolucao-tipo-select");
     if (sel && sel.value !== item.tipo) sel.value = item.tipo;
     if (irParaAnalise) mostrarSubtab(painelId, "analise");
-    chartSerieByPainel[painelId] = item.serie || [];
     const chart = painel.querySelector('[data-chart="' + painelId + '"]');
-    // espera o layout expandir (KPIs escondidos) antes de medir a altura
     requestAnimationFrame(function () {
-      requestAnimationFrame(function () { renderChart(chart, chartSerieByPainel[painelId]); });
+      requestAnimationFrame(function () {
+        renderChart(chart, item.serie || [], painelId);
+      });
     });
   }
 
-  // redesenha o grafico quando o painel muda de tamanho
-  if (typeof ResizeObserver !== "undefined") {
-    modal.querySelectorAll(".evolucao-chart").forEach(function (el) {
-      let timer = null;
-      new ResizeObserver(function () {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(function () { renderChart(el, el._serie); }, 40);
-      }).observe(el);
-    });
+  function whenApexReady(cb) {
+    if (typeof ApexCharts !== "undefined") {
+      cb();
+      return;
+    }
+    let tries = 0;
+    const t = setInterval(function () {
+      tries += 1;
+      if (typeof ApexCharts !== "undefined" || tries > 40) {
+        clearInterval(t);
+        cb();
+      }
+    }, 50);
   }
 
   modal.querySelectorAll("[data-evolucao-tab]").forEach(function (tab) {
@@ -814,14 +863,14 @@
     if (ev.target === modal) fechar(true);
   });
 
-  // pré-render do primeiro painel
-  const primeiro = modal.querySelector(".evolucao-painel");
-  if (primeiro) {
-    const sel = primeiro.querySelector(".evolucao-tipo-select");
-    if (sel && sel.value) renderDetalhe(primeiro.getAttribute("data-evolucao-painel"), sel.value, false);
-  }
-
-  if (!jaViuHoje()) abrir();
+  whenApexReady(function () {
+    const primeiro = modal.querySelector(".evolucao-painel");
+    if (primeiro) {
+      const sel = primeiro.querySelector(".evolucao-tipo-select");
+      if (sel && sel.value) renderDetalhe(primeiro.getAttribute("data-evolucao-painel"), sel.value, false);
+    }
+    if (!jaViuHoje()) abrir();
+  });
 })();
 </script>
 {% endblock %}

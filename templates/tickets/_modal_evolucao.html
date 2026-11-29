@@ -1,8 +1,9 @@
 {% if evolucao %}
-<div class="modal-overlay evolucao-overlay" id="modal-evolucao" role="presentation" hidden>
+<div class="modal-overlay evolucao-overlay evolucao-v2" id="modal-evolucao" role="presentation" hidden>
   <div class="modal evolucao-modal" role="dialog" aria-modal="true" aria-labelledby="evolucao-titulo">
     <div class="modal-h evolucao-h">
       <div>
+        <p class="evolucao-eyebrow">Relatório analítico</p>
         <h2 id="evolucao-titulo">Evolução mensal dos tickets</h2>
         <p class="help evolucao-sub">
           Cancelados por duplicidade não entram nas contagens.
@@ -12,7 +13,7 @@
       <button type="button" class="icon-btn" id="evolucao-fechar-x" aria-label="Fechar">✕</button>
     </div>
 
-    <div class="evolucao-tabs" role="tablist" aria-label="Escopo do relatório">
+    <div class="evolucao-tabs evolucao-tabs-pills" role="tablist" aria-label="Escopo do relatório">
       {% for key, visao in evolucao.visoes.items %}
         <button type="button"
                 class="evolucao-tab{% if forloop.first %} is-on{% endif %}"
@@ -41,7 +42,7 @@
             <span class="evolucao-kpi-l">Tickets em {{ visao.dados.kpis.mes_ultimo_label }}</span>
             <strong>{{ visao.dados.kpis.tickets_ultimo_mes }}</strong>
           </div>
-          <div class="evolucao-kpi">
+          <div class="evolucao-kpi {% if visao.dados.kpis.variacao_pct and visao.dados.kpis.variacao_pct > 0 %}is-up{% elif visao.dados.kpis.variacao_pct and visao.dados.kpis.variacao_pct < 0 %}is-down{% endif %}">
             <span class="evolucao-kpi-l">Variação vs mês anterior</span>
             <strong>
               {% if visao.dados.kpis.variacao_pct is None %}—{% else %}{{ visao.dados.kpis.variacao_pct }}%{% endif %}
@@ -64,7 +65,7 @@
         {% endif %}
       </div>
 
-      <div class="evolucao-subtabs" role="tablist" aria-label="Conteúdo">
+      <div class="evolucao-subtabs evolucao-subtabs-seg" role="tablist" aria-label="Conteúdo">
         <button type="button" class="evolucao-subtab is-on" data-subtab="tabela" data-painel="{{ visao.id }}">Tabela</button>
         <button type="button" class="evolucao-subtab" data-subtab="analise" data-painel="{{ visao.id }}">Gráfico e análise</button>
       </div>
@@ -119,13 +120,15 @@
               <label class="evolucao-detalhe-label" for="evolucao-tipo-{{ visao.id }}">
                 Tipo de demanda
               </label>
-              <select id="evolucao-tipo-{{ visao.id }}" class="evolucao-tipo-select" data-painel="{{ visao.id }}">
-                {% for item in visao.dados.tipos_detalhe %}
-                  <option value="{{ item.tipo }}" {% if forloop.first %}selected{% endif %}>{{ item.label }}</option>
-                {% empty %}
-                  <option value="">Sem tipos</option>
-                {% endfor %}
-              </select>
+              <div class="evolucao-select-wrap">
+                <select id="evolucao-tipo-{{ visao.id }}" class="evolucao-tipo-select" data-painel="{{ visao.id }}">
+                  {% for item in visao.dados.tipos_detalhe %}
+                    <option value="{{ item.tipo }}" {% if forloop.first %}selected{% endif %}>{{ item.label }}</option>
+                  {% empty %}
+                    <option value="">Sem tipos</option>
+                  {% endfor %}
+                </select>
+              </div>
             </div>
             <div class="evolucao-detalhe-grid">
               <div class="evolucao-chart-card">
@@ -146,14 +149,16 @@
 
     <div class="evolucao-acoes">
       <div class="evolucao-excel-grupo" role="group" aria-label="Baixar Excel">
-        <a class="btn btn-secondary" id="evolucao-excel"
+        <a class="btn btn-secondary evolucao-btn-export" id="evolucao-excel"
            href="{% url 'evolucao_excel' %}?meses=6"
            title="Dashboard Excel — últimos 6 meses">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Excel 6 meses
         </a>
-        <a class="btn btn-secondary" id="evolucao-excel-12"
+        <a class="btn btn-secondary evolucao-btn-export" id="evolucao-excel-12"
            href="{% url 'evolucao_excel' %}?meses=12"
            title="Dashboard Excel — últimos 12 meses">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Excel 12 meses
         </a>
       </div>
