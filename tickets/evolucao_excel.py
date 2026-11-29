@@ -13,6 +13,7 @@ from openpyxl.chart import BarChart, LineChart, Reference
 from openpyxl.formatting.rule import ColorScaleRule, DataBarRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
@@ -48,6 +49,7 @@ THIN = Border(
 TODOS = "(Todos)"
 MESES_JANELA = 6
 
+# Nomes sem acento: formulas/tabelas Excel ficam estaveis no openpyxl
 BASE_HEADERS = [
     "Protocolo",
     "Tipo",
@@ -56,7 +58,7 @@ BASE_HEADERS = [
     "PDV",
     "Parceiro",
     "Especialista",
-    "Gerência",
+    "Gerencia",
     "ANOMES",
     "MesLabel",
     "CriadoEm",
@@ -70,12 +72,14 @@ BASE_HEADERS = [
     "Count",
 ]
 
+COL = {h: i + 1 for i, h in enumerate(BASE_HEADERS)}
 
-def _inicio_janela(hoje: date | None = None) -> datetime:
+
+def _inicio_janela(hoje: date | None = None, meses: int = MESES_JANELA) -> datetime:
     hoje = hoje or timezone.localdate()
-    # primeiro dia do mês atual, menos (MESES_JANELA - 1) meses
+    meses = max(1, min(int(meses or MESES_JANELA), 24))
     y, m = hoje.year, hoje.month
-    m -= MESES_JANELA - 1
+    m -= meses - 1
     while m <= 0:
         m += 12
         y -= 1
@@ -97,9 +101,9 @@ def _gerencia_user(user) -> str:
     return (getattr(perfil, "gerencia", None) or "").strip() or "—"
 
 
-def _qs_base(user):
+def _qs_base(user, meses: int = MESES_JANELA):
     del user  # escopo geral para equipe interna (como aba Geral)
-    inicio = _inicio_janela()
+    inicio = _inicio_janela(meses=meses)
     return (
         _qs_sem_duplicados()
         .filter(criado_em__gte=inicio)
@@ -195,11 +199,14 @@ def _fill_list_sheet(ws, title: str, headers: list[str], rows: list[list[Any]], 
                 cell.number_format = "DD/MM/YYYY HH:MM"
             elif isinstance(val, float):
                 cell.number_format = "0.0"
-    last = max(3, 3 + len(rows))
-    if rows:
-        _add_table(ws, table_name, f"A3:{get_column_letter(len(headers))}{last}")
+    last = max(4, 3 + len(rows))  # tabela precisa de cabecalho + 1 linha
+    if not rows:
+        for c in range(1, len(headers) + 1):
+            ws.cell(4, c, "")
+    _add_table(ws, table_name, f"A3:{get_column_letter(len(headers))}{last}")
+    # NAO definir ws.auto_filter: a Table ja inclui AutoFiltro.
+    # Duplicar os dois faz o Excel pedir reparo do arquivo.
     ws.freeze_panes = "A4"
-    ws.auto_filter.ref = f"A3:{get_column_letter(len(headers))}{last}"
     _autosize(ws)
 
 
@@ -274,70 +281,72 @@ def _unique_sorted(values: set[str]) -> list[str]:
     return [TODOS] + sorted(v for v in values if v and v != "—")
 
 
-def _sheet_listas(wb, rows: list[list[Any]]):
-    """Listas ocultas para validação dos dropdowns do Painel."""
+def _sheet_listas(wb, rows: list[list[Any]]) -> dict[str, str]:
+    """Listas ocultas + nomes definidos para dropdowns (evita reparo do Excel)."""
     ws = wb.create_sheet("_Listas")
     idx = {h: i for i, h in enumerate(BASE_HEADERS)}
     gerencias, especialistas, parceiros, tipos = set(), set(), set(), set()
     for row in rows:
-        gerencias.add(str(row[idx["Gerência"]] or "—"))
+        gerencias.add(str(row[idx["Gerencia"]] or "—"))
         especialistas.add(str(row[idx["Especialista"]] or "—"))
         parceiros.add(str(row[idx["Parceiro"]] or "—"))
         tipos.add(str(row[idx["Tipo"]] or "—"))
 
     lists = {
-        "A": _unique_sorted(gerencias),
-        "B": _unique_sorted(especialistas),
-        "C": _unique_sorted(parceiros),
-        "D": _unique_sorted(tipos),
+        "A": ("ListaGerencia", _unique_sorted(gerencias)),
+        "B": ("ListaEspecialista", _unique_sorted(especialistas)),
+        "C": ("ListaParceiro", _unique_sorted(parceiros)),
+        "D": ("ListaTipo", _unique_sorted(tipos)),
     }
-    ws["A1"], ws["B1"], ws["C1"], ws["D1"] = "Gerência", "Especialista", "Parceiro", "Tipo"
-    for col, values in lists.items():
+    ws["A1"], ws["B1"], ws["C1"], ws["D1"] = "Gerencia", "Especialista", "Parceiro", "Tipo"
+    for col, (nome, values) in lists.items():
         for i, v in enumerate(values, 2):
             ws[f"{col}{i}"] = v
-    ws.sheet_state = "hidden"
+        last = max(2, 1 + len(values))
+        wb.defined_names.add(
+            DefinedName(name=nome, attr_text=f"_Listas!${col}$2:${col}${last}")
+        )
     return {
-        "gerencia": f"'_Listas'!$A$2:$A${1 + len(lists['A'])}",
-        "especialista": f"'_Listas'!$B$2:$B${1 + len(lists['B'])}",
-        "parceiro": f"'_Listas'!$C$2:$C${1 + len(lists['C'])}",
-        "tipo": f"'_Listas'!$D$2:$D${1 + len(lists['D'])}",
+        "gerencia": "=ListaGerencia",
+        "especialista": "=ListaEspecialista",
+        "parceiro": "=ListaParceiro",
+        "tipo": "=ListaTipo",
     }
 
 
-def _kpi_countifs_formula(sel_cells: dict[str, str]) -> str:
-    """Fórmula SUMPRODUCT que respeita '(Todos)' nos seletores."""
-    # Colunas da tblBase: Gerência=H, Especialista=G, Parceiro=F, Tipo=B, Count=S
-    parts = [
-        f'((tblBase[Gerência]={sel_cells["gerencia"]})+({sel_cells["gerencia"]}="{TODOS}")>0)',
-        f'((tblBase[Especialista]={sel_cells["especialista"]})+({sel_cells["especialista"]}="{TODOS}")>0)',
-        f'((tblBase[Parceiro]={sel_cells["parceiro"]})+({sel_cells["parceiro"]}="{TODOS}")>0)',
-        f'((tblBase[Tipo]={sel_cells["tipo"]})+({sel_cells["tipo"]}="{TODOS}")>0)',
-    ]
-    return f"=SUMPRODUCT({'*'.join(parts)},tblBase[Count])"
+def _mask_filtros(last_row: int) -> str:
+    """Mascara SUMPRODUCT com ranges da aba Base (sem structured ref)."""
+    g = get_column_letter(COL["Gerencia"])
+    e = get_column_letter(COL["Especialista"])
+    p = get_column_letter(COL["Parceiro"])
+    t = get_column_letter(COL["Tipo"])
+    return (
+        f'(((Base!${g}$2:${g}${last_row}=Painel!$C$6)+(Painel!$C$6="{TODOS}"))>0)*'
+        f'(((Base!${e}$2:${e}${last_row}=Painel!$C$7)+(Painel!$C$7="{TODOS}"))>0)*'
+        f'(((Base!${p}$2:${p}${last_row}=Painel!$C$8)+(Painel!$C$8="{TODOS}"))>0)*'
+        f'(((Base!${t}$2:${t}${last_row}=Painel!$C$9)+(Painel!$C$9="{TODOS}"))>0)'
+    )
 
 
 def _sheet_painel(wb, rows: list[list[Any]], list_refs: dict[str, str], serie_total: list[dict]):
     ws = wb.create_sheet("Painel", 1)
+    last_row = max(2, 1 + len(rows))
+    count_col = get_column_letter(COL["Count"])
+    mask = _mask_filtros(last_row)
+
     ws["B2"] = "Painel interativo"
     ws["B2"].font = TITLE_FONT
     ws["B3"] = "Selecione os filtros — os indicadores atualizam automaticamente"
     ws["B3"].font = SUBTITLE_FONT
 
-    # Seletores
     ws["B5"] = "Filtros"
     ws["B5"].font = Font(bold=True, color=BRAND, size=13)
     labels = [
-        ("B6", "Gerência", "C6", "gerencia"),
+        ("B6", "Gerencia", "C6", "gerencia"),
         ("B7", "Especialista", "C7", "especialista"),
         ("B8", "Parceiro", "C8", "parceiro"),
         ("B9", "Tipo", "C9", "tipo"),
     ]
-    sel = {
-        "gerencia": "$C$6",
-        "especialista": "$C$7",
-        "parceiro": "$C$8",
-        "tipo": "$C$9",
-    }
     for bl, label, cl, key in labels:
         ws[bl] = label
         ws[bl].font = Font(bold=True)
@@ -355,35 +364,36 @@ def _sheet_painel(wb, rows: list[list[Any]], list_refs: dict[str, str], serie_to
         ws.add_data_validation(dv)
         dv.add(ws[cl])
 
-    # KPIs
     ws["B11"] = "Indicadores (respeitam os filtros)"
     ws["B11"].font = Font(bold=True, color=BRAND, size=13)
+    re_col = get_column_letter(COL["Reincidente"])
+    av_col = get_column_letter(COL["Avaliacao"])
+    st_col = get_column_letter(COL["Status"])
     kpi_defs = [
-        ("B12", "C12", "Tickets filtrados", _kpi_countifs_formula(sel)),
+        (
+            "B12",
+            "C12",
+            "Tickets filtrados",
+            f"=SUMPRODUCT(({mask})*(Base!${count_col}$2:${count_col}${last_row}))",
+        ),
         (
             "E12",
             "F12",
             "Reincidentes",
             (
-                f'=SUMPRODUCT('
-                f'((tblBase[Gerência]={sel["gerencia"]})+({sel["gerencia"]}="{TODOS}")>0)*'
-                f'((tblBase[Especialista]={sel["especialista"]})+({sel["especialista"]}="{TODOS}")>0)*'
-                f'((tblBase[Parceiro]={sel["parceiro"]})+({sel["parceiro"]}="{TODOS}")>0)*'
-                f'((tblBase[Tipo]={sel["tipo"]})+({sel["tipo"]}="{TODOS}")>0)*'
-                f'(tblBase[Reincidente]="Sim"),tblBase[Count])'
+                f"=SUMPRODUCT(({mask})*"
+                f'(Base!${re_col}$2:${re_col}${last_row}="Sim")*'
+                f"(Base!${count_col}$2:${count_col}${last_row}))"
             ),
         ),
         (
             "B14",
             "C14",
-            "Com avaliação",
+            "Com avaliacao",
             (
-                f'=SUMPRODUCT('
-                f'((tblBase[Gerência]={sel["gerencia"]})+({sel["gerencia"]}="{TODOS}")>0)*'
-                f'((tblBase[Especialista]={sel["especialista"]})+({sel["especialista"]}="{TODOS}")>0)*'
-                f'((tblBase[Parceiro]={sel["parceiro"]})+({sel["parceiro"]}="{TODOS}")>0)*'
-                f'((tblBase[Tipo]={sel["tipo"]})+({sel["tipo"]}="{TODOS}")>0)*'
-                f'(tblBase[Avaliacao]<>""),tblBase[Count])'
+                f"=SUMPRODUCT(({mask})*"
+                f'(Base!${av_col}$2:${av_col}${last_row}<>"")*'
+                f"(Base!${count_col}$2:${count_col}${last_row}))"
             ),
         ),
         (
@@ -391,12 +401,10 @@ def _sheet_painel(wb, rows: list[list[Any]], list_refs: dict[str, str], serie_to
             "F14",
             "Resolvidos",
             (
-                f'=SUMPRODUCT('
-                f'((tblBase[Gerência]={sel["gerencia"]})+({sel["gerencia"]}="{TODOS}")>0)*'
-                f'((tblBase[Especialista]={sel["especialista"]})+({sel["especialista"]}="{TODOS}")>0)*'
-                f'((tblBase[Parceiro]={sel["parceiro"]})+({sel["parceiro"]}="{TODOS}")>0)*'
-                f'((tblBase[Tipo]={sel["tipo"]})+({sel["tipo"]}="{TODOS}")>0)*'
-                f'((tblBase[Status]="Resolvido")+(tblBase[Status]="Fechado")>0),tblBase[Count])'
+                f"=SUMPRODUCT(({mask})*"
+                f'((Base!${st_col}$2:${st_col}${last_row}="Resolvido")+'
+                f'(Base!${st_col}$2:${st_col}${last_row}="Fechado"))*'
+                f"(Base!${count_col}$2:${count_col}${last_row}))"
             ),
         ),
     ]
@@ -408,10 +416,9 @@ def _sheet_painel(wb, rows: list[list[Any]], list_refs: dict[str, str], serie_to
         ws[val_cell].fill = KPI_FILL
         ws[val_cell].border = KPI_BORDER
 
-    # Série mensal (estática do escopo geral) + gráfico
-    ws["B17"] = "Evolução mensal (escopo geral da Base)"
+    ws["B17"] = "Evolucao mensal (escopo geral da Base)"
     ws["B17"].font = Font(bold=True, color=BRAND, size=13)
-    ws["B18"] = "Mês"
+    ws["B18"] = "Mes"
     ws["C18"] = "Tickets"
     _style_header(ws, 18, 2)
     for i, ponto in enumerate(serie_total, 19):
@@ -420,10 +427,8 @@ def _sheet_painel(wb, rows: list[list[Any]], list_refs: dict[str, str], serie_to
     if serie_total:
         chart = BarChart()
         chart.type = "col"
-        chart.title = "Tickets por mês"
+        chart.title = "Tickets por mes"
         chart.style = 10
-        chart.y_axis.title = None
-        chart.x_axis.title = None
         data = Reference(ws, min_col=3, min_row=18, max_row=18 + len(serie_total))
         cats = Reference(ws, min_col=2, min_row=19, max_row=18 + len(serie_total))
         chart.add_data(data, titles_from_data=True)
@@ -433,25 +438,21 @@ def _sheet_painel(wb, rows: list[list[Any]], list_refs: dict[str, str], serie_to
         chart.height = 8
         ws.add_chart(chart, "E17")
 
-    # Breakdown por mês com filtros (SUMIFS por MesLabel)
-    ws["B28"] = "Tickets por mês (com filtros do painel)"
+    mes_col = get_column_letter(COL["MesLabel"])
+    ws["B28"] = "Tickets por mes (com filtros do painel)"
     ws["B28"].font = Font(bold=True, color=BRAND, size=13)
-    ws["B29"] = "Mês"
+    ws["B29"] = "Mes"
     ws["C29"] = "Tickets"
     _style_header(ws, 29, 2)
     for i, ponto in enumerate(serie_total, 30):
-        mes = ponto["mes_label"]
-        ws.cell(i, 2, mes)
+        ws.cell(i, 2, ponto["mes_label"])
         ws.cell(
             i,
             3,
             (
-                f'=SUMPRODUCT('
-                f'((tblBase[Gerência]={sel["gerencia"]})+({sel["gerencia"]}="{TODOS}")>0)*'
-                f'((tblBase[Especialista]={sel["especialista"]})+({sel["especialista"]}="{TODOS}")>0)*'
-                f'((tblBase[Parceiro]={sel["parceiro"]})+({sel["parceiro"]}="{TODOS}")>0)*'
-                f'((tblBase[Tipo]={sel["tipo"]})+({sel["tipo"]}="{TODOS}")>0)*'
-                f'(tblBase[MesLabel]=B{i}),tblBase[Count])'
+                f"=SUMPRODUCT(({mask})*"
+                f"(Base!${mes_col}$2:${mes_col}${last_row}=B{i})*"
+                f"(Base!${count_col}$2:${count_col}${last_row}))"
             ),
         )
 
@@ -800,15 +801,23 @@ def _sheet_insights(wb, agregado: dict[str, Any], rows_esp: list[dict], rows_par
     ws.freeze_panes = "A5"
 
 
-def gerar_workbook_evolucao(user) -> Workbook | None:
+def _parse_meses(meses: int | str | None) -> int:
+    try:
+        n = int(meses) if meses is not None else MESES_JANELA
+    except (TypeError, ValueError):
+        n = MESES_JANELA
+    return 12 if n >= 12 else 6
+
+
+def gerar_workbook_evolucao(user, meses: int | str | None = MESES_JANELA) -> Workbook | None:
     if not tem_acesso_interno(user):
         return None
 
-    qs = _qs_base(user)
-    # materializa para Base + agregações locais
+    janela = _parse_meses(meses)
+    qs = _qs_base(user, meses=janela)
     ticket_rows = _rows_tickets(qs)
-    agregado = _agregar(_qs_base(user))
-    meses = agregado["meses"]
+    agregado = _agregar(qs, max_meses=janela)
+    meses_lbl = agregado["meses"]
     gerado_em = timezone.localtime()
     periodo = agregado["kpis"]["periodo"]
     usuario_nome = _nome_user(user)
@@ -825,15 +834,15 @@ def gerar_workbook_evolucao(user) -> Workbook | None:
     list_refs = _sheet_listas(wb, ticket_rows)
     _sheet_painel(wb, ticket_rows, list_refs, agregado["serie_total"])
     _sheet_evolucao_mensal(wb, agregado)
-    _sheet_por_especialista(wb, ticket_rows, meses)
-    _sheet_por_parceiro(wb, ticket_rows, meses)
+    _sheet_por_especialista(wb, ticket_rows, meses_lbl)
+    _sheet_por_parceiro(wb, ticket_rows, meses_lbl)
     _sheet_por_tipo(wb, agregado)
-    _sheet_por_status(wb, ticket_rows, meses)
+    _sheet_por_status(wb, ticket_rows, meses_lbl)
 
     idx_esp = BASE_HEADERS.index("Especialista")
     idx_par = BASE_HEADERS.index("Parceiro")
-    esp_dados = _agregar_dimensao(ticket_rows, idx_esp, meses)
-    par_dados = _agregar_dimensao(ticket_rows, idx_par, meses)
+    esp_dados = _agregar_dimensao(ticket_rows, idx_esp, meses_lbl)
+    par_dados = _agregar_dimensao(ticket_rows, idx_par, meses_lbl)
     _sheet_insights(wb, agregado, esp_dados, par_dados)
 
     # ordem amigável
@@ -855,15 +864,16 @@ def gerar_workbook_evolucao(user) -> Workbook | None:
     return wb
 
 
-def resposta_excel_evolucao(user) -> HttpResponse | None:
-    wb = gerar_workbook_evolucao(user)
+def resposta_excel_evolucao(user, meses: int | str | None = MESES_JANELA) -> HttpResponse | None:
+    wb = gerar_workbook_evolucao(user, meses=meses)
     if wb is None:
         return None
     buf = BytesIO()
     wb.save(buf)
     buf.seek(0)
     stamp = timezone.localtime().strftime("%Y%m%d_%H%M")
-    nome = f"evolucao_dashboard_{stamp}.xlsx"
+    janela = _parse_meses(meses)
+    nome = f"evolucao_dashboard_{janela}m_{stamp}.xlsx"
     response = HttpResponse(
         buf.getvalue(),
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

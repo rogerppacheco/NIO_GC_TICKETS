@@ -74,9 +74,10 @@ def _tendencia(serie: list[int]) -> str:
     return "estavel"
 
 
-def _agregar(qs) -> dict[str, Any]:
+def _agregar(qs, max_meses: int = 6) -> dict[str, Any]:
     """Matriz tipo × mês + detalhe por tipo para gráfico/análise."""
     qs = qs.exclude(criado_em=None)
+    max_meses = max(1, min(int(max_meses or 6), 24))
     rows = (
         qs.annotate(mes=TruncMonth("criado_em"))
         .values("mes", "tipo")
@@ -101,8 +102,8 @@ def _agregar(qs) -> dict[str, Any]:
         totais_tipo[tipo] += n
 
     meses = sorted(totais_mes.keys())
-    if len(meses) > 6:
-        meses = meses[-6:]
+    if len(meses) > max_meses:
+        meses = meses[-max_meses:]
 
     tipos_periodo: dict[str, int] = defaultdict(int)
     for mes in meses:

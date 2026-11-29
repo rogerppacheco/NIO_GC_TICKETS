@@ -145,11 +145,18 @@
     {% endfor %}
 
     <div class="evolucao-acoes">
-      <a class="btn btn-secondary" id="evolucao-excel"
-         href="{% url 'evolucao_excel' %}"
-         title="Baixar dashboard Excel com painel, base e análises">
-        Baixar Excel
-      </a>
+      <div class="evolucao-excel-grupo" role="group" aria-label="Baixar Excel">
+        <a class="btn btn-secondary" id="evolucao-excel"
+           href="{% url 'evolucao_excel' %}?meses=6"
+           title="Dashboard Excel — últimos 6 meses">
+          Excel 6 meses
+        </a>
+        <a class="btn btn-secondary" id="evolucao-excel-12"
+           href="{% url 'evolucao_excel' %}?meses=12"
+           title="Dashboard Excel — últimos 12 meses">
+          Excel 12 meses
+        </a>
+      </div>
       <button type="button" class="btn btn-primary" id="evolucao-entendi"
               data-evolucao-user="{{ evolucao.usuario_id }}">
         Entendi, fechar

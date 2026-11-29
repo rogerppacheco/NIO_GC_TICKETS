@@ -1607,10 +1607,17 @@ class FilaOsabTests(TestCase):
             self.assertIn(aba, wb.sheetnames)
         self.assertIn("tblBase", wb["Base"].tables)
         self.assertEqual(wb["Painel"]["C6"].value, "(Todos)")
+        # Tabela nao deve duplicar AutoFiltro na worksheet (causa reparo no Excel)
+        self.assertFalse(bool(wb["Evolucao mensal"].auto_filter.ref))
         with override_settings(**self.storages):
             fila = self.client.get(reverse("fila"))
-        self.assertContains(fila, "Baixar Excel")
+        self.assertContains(fila, "Excel 6 meses")
+        self.assertContains(fila, "Excel 12 meses")
         self.assertContains(fila, reverse("evolucao_excel"))
+        with override_settings(**self.storages):
+            r12 = self.client.get(reverse("evolucao_excel"), {"meses": "12"})
+        self.assertEqual(r12.status_code, 200)
+        self.assertIn("12m_", r12["Content-Disposition"])
 
     def test_evolucao_ignora_cancelados_duplicados(self):
         from tickets.evolucao import montar_relatorio_evolucao

@@ -531,7 +531,7 @@ def evolucao_excel(request: HttpRequest) -> HttpResponse:
     """Download do dashboard Excel de evolução (equipe interna)."""
     if not tem_acesso_interno(request.user):
         raise Http404()
-    resp = resposta_excel_evolucao(request.user)
+    resp = resposta_excel_evolucao(request.user, meses=request.GET.get("meses"))
     if resp is None:
         raise Http404()
     return resp
