@@ -56,12 +56,11 @@ Configure o R2 para persistir uploads:
 - `R2_ACCESS_KEY_ID`
 - `R2_SECRET_ACCESS_KEY`
 - `R2_BUCKET_NAME`
-- `R2_CUSTOM_DOMAIN` ou `S3_CUSTOM_DOMAIN` (ex.: `arquivos.nioprojetos.com.br`) — **preferir**
+- `R2_CUSTOM_DOMAIN` ou `S3_CUSTOM_DOMAIN` (ex.: `arquivos.sysr.com.br`) — **preferir**
 - `R2_PUBLIC_BASE_URL` (legado `.r2.dev`) — firewalls corporativos costumam bloquear
 
-No painel Cloudflare: R2 → bucket → **Settings → Custom Domains** → conectar
-`arquivos.nioprojetos.com.br` (DNS CNAME gerenciado pela Cloudflare). Em **CORS Policy**,
-permitir `GET`/`HEAD` a partir do domínio do app (ex.: `https://nio-gc-tickets-production.up.railway.app`).
+Custom Domain do R2 exige zona DNS na mesma conta Cloudflare. Produção usa
+`arquivos.sysr.com.br` (zona `sysr.com.br`). CORS do bucket já permite GET/HEAD do app.
 
 `<img src>` e links diretos **não** exigem cabeçalhos CORS no Django — o browser só precisa
 conseguir baixar o host do custom domain (whitelist de firewall).
