@@ -1579,6 +1579,39 @@ class FilaOsabTests(TestCase):
         self.assertIn("label", primeira)
         self.assertIn("celulas", primeira)
 
+    def test_evolucao_excel_download(self):
+        import openpyxl
+        from io import BytesIO
+
+        self.client.force_login(self.gestor)
+        with override_settings(**self.storages):
+            r = self.client.get(reverse("evolucao_excel"))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(
+            "spreadsheetml.sheet",
+            r["Content-Type"],
+        )
+        self.assertIn("evolucao_dashboard_", r["Content-Disposition"])
+        wb = openpyxl.load_workbook(BytesIO(r.content))
+        for aba in (
+            "Capa",
+            "Painel",
+            "Base",
+            "Evolucao mensal",
+            "Por especialista",
+            "Por parceiro",
+            "Por tipo",
+            "Por status",
+            "Insights",
+        ):
+            self.assertIn(aba, wb.sheetnames)
+        self.assertIn("tblBase", wb["Base"].tables)
+        self.assertEqual(wb["Painel"]["C6"].value, "(Todos)")
+        with override_settings(**self.storages):
+            fila = self.client.get(reverse("fila"))
+        self.assertContains(fila, "Baixar Excel")
+        self.assertContains(fila, reverse("evolucao_excel"))
+
     def test_evolucao_ignora_cancelados_duplicados(self):
         from tickets.evolucao import montar_relatorio_evolucao
 

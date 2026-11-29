@@ -3226,7 +3226,8 @@ body.evolucao-aberta { overflow: hidden; }
   overflow: hidden;
 }
 .evolucao-acoes {
-  display: flex; justify-content: flex-end; padding: 0.5rem 1rem 0.65rem;
+  display: flex; justify-content: flex-end; align-items: center; gap: 0.55rem;
+  padding: 0.5rem 1rem 0.65rem;
   border-top: 1px solid var(--line); flex-shrink: 0;
 }
 @media (max-width: 900px) {

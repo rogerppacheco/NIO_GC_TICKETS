@@ -78,6 +78,7 @@ from .models import (
     TipoDemanda,
 )
 from .evolucao import montar_relatorio_evolucao
+from .evolucao_excel import resposta_excel_evolucao
 from .services import (
     avaliar_retorno,
     enviar_mascara_whatsapp,
@@ -522,6 +523,18 @@ def fila(request: HttpRequest) -> HttpResponse:
             "evolucao": montar_relatorio_evolucao(request.user),
         },
     )
+
+
+@login_required
+@require_GET
+def evolucao_excel(request: HttpRequest) -> HttpResponse:
+    """Download do dashboard Excel de evolução (equipe interna)."""
+    if not tem_acesso_interno(request.user):
+        raise Http404()
+    resp = resposta_excel_evolucao(request.user)
+    if resp is None:
+        raise Http404()
+    return resp
 
 
 @login_required

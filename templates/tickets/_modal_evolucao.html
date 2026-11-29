@@ -145,6 +145,11 @@
     {% endfor %}
 
     <div class="evolucao-acoes">
+      <a class="btn btn-secondary" id="evolucao-excel"
+         href="{% url 'evolucao_excel' %}"
+         title="Baixar dashboard Excel com painel, base e análises">
+        Baixar Excel
+      </a>
       <button type="button" class="btn btn-primary" id="evolucao-entendi"
               data-evolucao-user="{{ evolucao.usuario_id }}">
         Entendi, fechar
