@@ -113,8 +113,10 @@
     {% block content %}{% endblock %}
   </main>
   <div id="modal-root">{% block modal %}{% endblock %}</div>
+  <div id="toast-container" aria-live="polite" aria-relevant="additions"></div>
   <script src="{% static 'js/viacep.js' %}"></script>
   <script src="{% static 'js/clipboard.js' %}"></script>
+  <script src="{% static 'js/toast.js' %}"></script>
   {% if user.is_authenticated %}
     <script src="{% static 'js/responder_modal.js' %}"></script>
   {% endif %}
