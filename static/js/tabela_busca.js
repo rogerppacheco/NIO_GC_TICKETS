@@ -47,7 +47,11 @@
       if (emptyEl) emptyEl.hidden = visiveis > 0;
     }
 
-    input.addEventListener("input", apply);
+    var debounceTimer = null;
+    input.addEventListener("input", function () {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(apply, 300);
+    });
     apply();
   }
 

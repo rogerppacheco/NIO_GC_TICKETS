@@ -279,6 +279,25 @@ body.page-fila .topbar-gestao:not(.ready) #gestao-nav-wrap { display: none; }
   min-width: 0;
 }
 .fila-limite { margin: 0.7rem 0.9rem 0; }
+.fila-paginacao {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  padding: 0.65rem 0.9rem;
+  border-top: 1px solid var(--line);
+}
+.fila-paginacao-info {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 3.5rem;
+  text-align: center;
+}
+.fila-paginacao .btn[aria-disabled="true"] {
+  opacity: 0.45;
+  pointer-events: none;
+}
 .fila-abas {
   display: flex;
   align-items: center;

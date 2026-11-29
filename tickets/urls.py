@@ -59,6 +59,7 @@ urlpatterns = [
     path("fila/", views.fila, name="fila"),
     path("fila/sincronizar-osab/", views.fila_sincronizar_osab, name="fila_sincronizar_osab"),
     path("fila/evolucao.xlsx", views.evolucao_excel, name="evolucao_excel"),
+    path("fila/evolucao/", views.fila_evolucao, name="fila_evolucao"),
     path("tickets/novo/", views.ticket_criar, name="ticket_criar"),
     path(
         "historico-arquivos/<int:pk>/baixar/",

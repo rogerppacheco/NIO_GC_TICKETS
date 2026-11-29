@@ -347,7 +347,7 @@
 
   function scheduleLoad() {
     if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(carregar, 180);
+    debounceTimer = setTimeout(carregar, 400);
   }
 
   function setPreset(name) {

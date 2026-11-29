@@ -1675,23 +1675,25 @@ class FilaOsabTests(TestCase):
         with override_settings(**self.storages):
             r = self.client.get(reverse("fila"))
         self.assertEqual(r.status_code, 200)
-        self.assertIsNotNone(r.context.get("evolucao"))
-        self.assertIn("meu", r.context["evolucao"]["visoes"])
-        self.assertIn("gerencia", r.context["evolucao"]["visoes"])
-        self.assertIn("geral", r.context["evolucao"]["visoes"])
-        self.assertContains(r, "modal-evolucao")
-        self.assertContains(r, "evolucao-v2")
+        # HTML inicial leve: botão + URL, sem montar o relatório pesado.
+        self.assertTrue(r.context.get("pode_evolucao"))
+        self.assertIsNone(r.context.get("evolucao"))
         self.assertContains(r, "Evolução")
-        self.assertContains(r, "Entendi, fechar")
-        self.assertContains(r, "Tipo de demanda")
-        self.assertContains(r, "Gráfico e análise")
-        self.assertContains(r, "evolucao-subtab")
-        self.assertContains(r, "apexcharts")
-        self.assertContains(r, "Excel 6 meses")
-        self.assertTrue(r.context["evolucao"]["visoes"]["geral"]["dados"]["matriz"])
-        primeira = r.context["evolucao"]["visoes"]["geral"]["dados"]["matriz"][0]
-        self.assertIn("label", primeira)
-        self.assertIn("celulas", primeira)
+        self.assertContains(r, reverse("fila_evolucao"))
+        self.assertNotContains(r, 'id="modal-evolucao"')
+        self.assertNotContains(r, "evolucao-v2")
+        # ApexCharts só entra no DOM após clicar em Evolução (lazy).
+
+        with override_settings(**self.storages):
+            frag = self.client.get(reverse("fila_evolucao"))
+        self.assertEqual(frag.status_code, 200)
+        self.assertContains(frag, "modal-evolucao")
+        self.assertContains(frag, "evolucao-v2")
+        self.assertContains(frag, "Entendi, fechar")
+        self.assertContains(frag, "Tipo de demanda")
+        self.assertContains(frag, "Gráfico e análise")
+        self.assertContains(frag, "evolucao-subtab")
+        self.assertContains(frag, "Excel 6 meses")
 
     def test_evolucao_excel_download(self):
         import openpyxl
@@ -1718,10 +1720,10 @@ class FilaOsabTests(TestCase):
             )
         )
         with override_settings(**self.storages):
-            fila = self.client.get(reverse("fila"))
-        self.assertContains(fila, "Excel 6 meses")
-        self.assertContains(fila, "Excel 12 meses")
-        self.assertContains(fila, reverse("evolucao_excel"))
+            frag = self.client.get(reverse("fila_evolucao"))
+        self.assertContains(frag, "Excel 6 meses")
+        self.assertContains(frag, "Excel 12 meses")
+        self.assertContains(frag, reverse("evolucao_excel"))
         with override_settings(**self.storages):
             r12 = self.client.get(reverse("evolucao_excel"), {"meses": "12"})
         self.assertEqual(r12.status_code, 200)

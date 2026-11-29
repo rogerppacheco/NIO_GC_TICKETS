@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, logout as auth_logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
+from django.core.paginator import Paginator
 from django.db.models import Count, Q, Sum
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -449,15 +450,12 @@ def fila(request: HttpRequest) -> HttpResponse:
         if sit_osab:
             from gestao.models import VendaOSAB
 
+            # Subquery (não materializa milhares de pedidos em Python).
             if sit_osab == "__sem__":
-                pedidos_osab = VendaOSAB.objects.exclude(situacao="").values_list(
-                    "pedido", flat=True
-                )
+                pedidos_osab = VendaOSAB.objects.exclude(situacao="").values("pedido")
                 qs = qs.filter(Q(pedido="") | ~Q(pedido__in=pedidos_osab))
             else:
-                pedidos_osab = VendaOSAB.objects.filter(situacao=sit_osab).values_list(
-                    "pedido", flat=True
-                )
+                pedidos_osab = VendaOSAB.objects.filter(situacao=sit_osab).values("pedido")
                 qs = qs.filter(pedido__in=pedidos_osab)
 
     status_pedido = (request.GET.get("status") or "").strip()
@@ -506,7 +504,19 @@ def fila(request: HttpRequest) -> HttpResponse:
         nome = f"tickets_abertos_{timezone.localtime().strftime('%Y%m%d_%H%M')}.xlsx"
         return _resposta_excel_tickets(export_list, nome)
 
-    tickets = list(qs[:200])
+    # Lista enxuta: evita carregar campos longos (descricao/notas) na grade.
+    qs = qs.defer(
+        "descricao",
+        "observacoes",
+        "resposta_publica",
+        "nota_interna",
+        "endereco_completo",
+        "tipo_pendencia",
+        "variacao_sem_slot",
+    )
+    paginator = Paginator(qs, 50)
+    page_obj = paginator.get_page(request.GET.get("page") or 1)
+    tickets = list(page_obj.object_list)
     _anexar_osab_fila(tickets)
     return render(
         request,
@@ -514,15 +524,19 @@ def fila(request: HttpRequest) -> HttpResponse:
         {
             "form": form,
             "tickets": tickets,
+            "page_obj": page_obj,
+            "paginator": paginator,
             "abas": abas,
             "abas_trabalho": [aba for aba in abas if aba["grupo"] == "trabalho"],
             "abas_arquivo": [aba for aba in abas if aba["grupo"] == "arquivo"],
             "aba_ativa": aba_ativa,
             "outras_com_itens": outras_com_itens,
-            "lista_limitada": aba_ativa["n"] > len(tickets),
+            "lista_limitada": False,
             "mostrar_filtro_especialista": True,
             "filtros_ativos": filtros_ativos,
-            "evolucao": montar_relatorio_evolucao(request.user),
+            # Relatório pesado: carrega sob demanda via /fila/evolucao/ (não no HTML inicial).
+            "pode_evolucao": tem_acesso_interno(request.user),
+            "evolucao_url": reverse("fila_evolucao"),
         },
     )
 
@@ -537,6 +551,22 @@ def evolucao_excel(request: HttpRequest) -> HttpResponse:
     if resp is None:
         raise Http404()
     return resp
+
+
+@login_required
+@require_GET
+def fila_evolucao(request: HttpRequest) -> HttpResponse:
+    """Fragmento HTML do modal de evolução (lazy-load — não vem no GET da fila)."""
+    if not tem_acesso_interno(request.user):
+        raise Http404()
+    evolucao = montar_relatorio_evolucao(request.user)
+    if not evolucao:
+        raise Http404()
+    return render(
+        request,
+        "tickets/_modal_evolucao.html",
+        {"evolucao": evolucao},
+    )
 
 
 @login_required

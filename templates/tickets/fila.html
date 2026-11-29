@@ -39,8 +39,10 @@
       </svg>
       Sincronizar OSAB
     </button>
-    {% if evolucao %}
-    <button type="button" class="btn btn-secondary fila-excel" id="btn-abrir-evolucao" title="Relatório de evolução mensal">
+    {% if pode_evolucao %}
+    <button type="button" class="btn btn-secondary fila-excel" id="btn-abrir-evolucao"
+            data-evolucao-url="{{ evolucao_url }}"
+            title="Relatório de evolução mensal (carrega sob demanda)">
       Evolução
     </button>
     {% endif %}
@@ -73,8 +75,14 @@
 </form>
 
 <div class="panel fila-board">
-  {% if lista_limitada %}
-  <p class="help fila-limite">Mostrando as {{ tickets|length }} demandas mais recentes de {{ aba_ativa.n }}.</p>
+  {% if page_obj and paginator.num_pages > 1 %}
+  <p class="help fila-limite">
+    Página {{ page_obj.number }} de {{ paginator.num_pages }}
+    · {{ paginator.count }} demanda{{ paginator.count|pluralize }}
+    · 50 por página
+  </p>
+  {% elif aba_ativa.n %}
+  <p class="help fila-limite">{{ tickets|length }} demanda{{ tickets|length|pluralize }} nesta aba.</p>
   {% endif %}
   <div class="table-scroll">
     <table class="table">
@@ -156,13 +164,29 @@
       </tbody>
     </table>
   </div>
+  {% if page_obj and page_obj.has_other_pages %}
+  <nav class="fila-paginacao" aria-label="Paginação da fila">
+    {% if page_obj.has_previous %}
+      <a class="btn btn-ghost" href="?{% for k,v in request.GET.items %}{% if k != 'page' %}{{ k }}={{ v|urlencode }}&{% endif %}{% endfor %}page={{ page_obj.previous_page_number }}">← Anterior</a>
+    {% else %}
+      <span class="btn btn-ghost" aria-disabled="true">← Anterior</span>
+    {% endif %}
+    <span class="fila-paginacao-info">{{ page_obj.number }} / {{ paginator.num_pages }}</span>
+    {% if page_obj.has_next %}
+      <a class="btn btn-ghost" href="?{% for k,v in request.GET.items %}{% if k != 'page' %}{{ k }}={{ v|urlencode }}&{% endif %}{% endfor %}page={{ page_obj.next_page_number }}">Próxima →</a>
+    {% else %}
+      <span class="btn btn-ghost" aria-disabled="true">Próxima →</span>
+    {% endif %}
+  </nav>
+  {% endif %}
 </div>
 
 <div id="mask-menu" class="mask-menu" hidden></div>
 
-{% include "tickets/_modal_evolucao.html" %}
+{# Modal de evolução injetado sob demanda (lazy) para não inflar o DOM inicial. #}
+<div id="evolucao-host" data-evolucao-url="{{ evolucao_url|default:'' }}"></div>
 
-<!-- Modal Enviar Máscara via WhatsApp -->
+<!-- Modal único Enviar Máscara (fora do loop da tabela) -->
 <div class="modal-overlay" id="modal-enviar-mascara" role="presentation" style="display:none">
   <div class="modal" style="width: min(640px, 100%); margin: auto;" role="dialog" aria-modal="true" aria-labelledby="modal-wpp-titulo">
     <div class="modal-h" style="align-items:center;">
@@ -245,7 +269,6 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/apexcharts@3.54.1/dist/apexcharts.min.js" defer></script>
 <script>
 (function () {
   const form = document.getElementById("fila-filtros");
@@ -258,7 +281,7 @@
     if (busca) {
       busca.addEventListener("input", function () {
         clearTimeout(t);
-        t = setTimeout(function () { form.submit(); }, 350);
+        t = setTimeout(function () { form.submit(); }, 450);
       });
     }
   }
@@ -278,52 +301,52 @@
     }
   });
 
-  document.querySelectorAll("[data-copy-maska]").forEach(function (btn) {
-    btn.addEventListener("click", async function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const protocolo = btn.getAttribute("data-copy-maska");
-      btn.disabled = true;
-      try {
-        const res = await fetch("/tickets/" + encodeURIComponent(protocolo) + "/mascaras.json", {
-          headers: { "Accept": "application/json" },
-          credentials: "same-origin",
-        });
-        if (!res.ok) throw new Error("Falha ao carregar máscaras");
-        const data = await res.json();
-        const list = data.mascaras || [];
-        if (!list.length) {
-          alert("Nenhuma máscara configurada para este tipo.");
-          return;
-        }
-        if (list.length === 1) {
-          if (window.copyText) window.copyText(list[0].conteudo, btn);
-          else await navigator.clipboard.writeText(list[0].conteudo);
-          return;
-        }
-        const rect = btn.getBoundingClientRect();
-        menu.innerHTML = list.map(function (m, i) {
-          return '<button type="button" class="mask-menu-item" data-idx="' + i + '">' +
-            (m.nome || "Máscara") + " → " + (m.destino || "") +
-            "</button>";
-        }).join("");
-        menu.hidden = false;
-        menu.style.left = Math.max(8, rect.left - 40) + "px";
-        menu.style.top = (rect.bottom + 6) + "px";
-        menu.querySelectorAll(".mask-menu-item").forEach(function (item) {
-          item.addEventListener("click", function () {
-            const m = list[Number(item.getAttribute("data-idx"))];
-            if (window.copyText) window.copyText(m.conteudo, btn);
-            else navigator.clipboard.writeText(m.conteudo);
-            hideMenu();
-          });
-        });
-      } catch (e) {
-        alert("Não foi possível copiar a máscara.");
-      } finally {
-        btn.disabled = false;
+  document.addEventListener("click", async function (ev) {
+    const btn = ev.target.closest("[data-copy-maska]");
+    if (!btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const protocolo = btn.getAttribute("data-copy-maska");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/tickets/" + encodeURIComponent(protocolo) + "/mascaras.json", {
+        headers: { "Accept": "application/json" },
+        credentials: "same-origin",
+      });
+      if (!res.ok) throw new Error("Falha ao carregar máscaras");
+      const data = await res.json();
+      const list = data.mascaras || [];
+      if (!list.length) {
+        alert("Nenhuma máscara configurada para este tipo.");
+        return;
       }
-    });
+      if (list.length === 1) {
+        if (window.copyText) window.copyText(list[0].conteudo, btn);
+        else await navigator.clipboard.writeText(list[0].conteudo);
+        return;
+      }
+      const rect = btn.getBoundingClientRect();
+      menu.innerHTML = list.map(function (m, i) {
+        return '<button type="button" class="mask-menu-item" data-idx="' + i + '">' +
+          (m.nome || "Máscara") + " → " + (m.destino || "") +
+          "</button>";
+      }).join("");
+      menu.hidden = false;
+      menu.style.left = Math.max(8, rect.left - 40) + "px";
+      menu.style.top = (rect.bottom + 6) + "px";
+      menu.querySelectorAll(".mask-menu-item").forEach(function (item) {
+        item.addEventListener("click", function () {
+          const m = list[Number(item.getAttribute("data-idx"))];
+          if (window.copyText) window.copyText(m.conteudo, btn);
+          else navigator.clipboard.writeText(m.conteudo);
+          hideMenu();
+        });
+      });
+    } catch (e) {
+      alert("Não foi possível copiar a máscara.");
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Modal Enviar Máscara via WhatsApp
@@ -446,10 +469,11 @@
     });
   }
 
-  document.querySelectorAll("[data-send-maska]").forEach(function (btn) {
-    btn.addEventListener("click", async function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
+  document.addEventListener("click", async function (ev) {
+    const btn = ev.target.closest("[data-send-maska]");
+    if (!btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
       const protocolo = btn.getAttribute("data-send-maska");
       currentProtocolo = protocolo;
       currentActiveBtn = btn;
@@ -526,7 +550,6 @@
       } finally {
         btn.disabled = false;
       }
-    });
   });
 
   if (btnEnviar) {
@@ -599,12 +622,14 @@
 })();
 
 (function () {
-  const modal = document.getElementById("modal-evolucao");
-  if (!modal) return;
   const btnAbrir = document.getElementById("btn-abrir-evolucao");
-  const btnEntendi = document.getElementById("evolucao-entendi");
-  const btnX = document.getElementById("evolucao-fechar-x");
-  const userId = (btnEntendi && btnEntendi.getAttribute("data-evolucao-user")) || "0";
+  const host = document.getElementById("evolucao-host");
+  if (!btnAbrir || !host) return;
+  const evolucaoUrl = btnAbrir.getAttribute("data-evolucao-url") || host.getAttribute("data-evolucao-url") || "";
+  let modal = null;
+  let userId = "0";
+  let carregado = false;
+  let carregando = false;
   const cache = {};
   const chartsByPainel = {};
 
@@ -617,6 +642,7 @@
   }
 
   function abrir() {
+    if (!modal) return;
     modal.hidden = false;
     document.body.classList.add("evolucao-aberta");
     const ativo = modal.querySelector(".evolucao-painel:not(.is-hidden)");
@@ -627,6 +653,7 @@
   }
 
   function fechar(marcarDia) {
+    if (!modal) return;
     modal.hidden = true;
     document.body.classList.remove("evolucao-aberta");
     if (marcarDia) {
@@ -636,6 +663,109 @@
 
   function jaViuHoje() {
     try { return localStorage.getItem(chaveDia()) === "1"; } catch (e) { return false; }
+  }
+
+  function loadApex(cb) {
+    if (typeof ApexCharts !== "undefined") { cb(); return; }
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/apexcharts@3.54.1/dist/apexcharts.min.js";
+    s.onload = cb;
+    s.onerror = cb;
+    document.head.appendChild(s);
+  }
+
+  function bindEvolucao() {
+    modal = document.getElementById("modal-evolucao");
+    if (!modal) return;
+    const btnEntendi = document.getElementById("evolucao-entendi");
+    const btnX = document.getElementById("evolucao-fechar-x");
+    userId = (btnEntendi && btnEntendi.getAttribute("data-evolucao-user")) || "0";
+
+    modal.querySelectorAll("[data-evolucao-tab]").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        const id = tab.getAttribute("data-evolucao-tab");
+        modal.querySelectorAll("[data-evolucao-tab]").forEach(function (t) {
+          const on = t === tab;
+          t.classList.toggle("is-on", on);
+          t.setAttribute("aria-selected", on ? "true" : "false");
+        });
+        modal.querySelectorAll("[data-evolucao-painel]").forEach(function (p) {
+          const on = p.getAttribute("data-evolucao-painel") === id;
+          p.classList.toggle("is-hidden", !on);
+          p.hidden = !on;
+        });
+        mostrarSubtab(id, "tabela");
+        const sel = modal.querySelector('[data-evolucao-painel="' + id + '"] .evolucao-tipo-select');
+        if (sel && sel.value) renderDetalhe(id, sel.value, false);
+      });
+    });
+
+    modal.querySelectorAll(".evolucao-subtab").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const painelId = btn.getAttribute("data-painel");
+        const sub = btn.getAttribute("data-subtab");
+        mostrarSubtab(painelId, sub);
+        if (sub === "analise") {
+          const sel = modal.querySelector('[data-evolucao-painel="' + painelId + '"] .evolucao-tipo-select');
+          if (sel && sel.value) renderDetalhe(painelId, sel.value, false);
+        }
+      });
+    });
+
+    modal.querySelectorAll(".evolucao-tipo-select").forEach(function (sel) {
+      sel.addEventListener("change", function () {
+        renderDetalhe(sel.getAttribute("data-painel"), sel.value, false);
+      });
+    });
+
+    modal.querySelectorAll(".evolucao-row").forEach(function (tr) {
+      function activate() {
+        const painel = tr.closest("[data-evolucao-painel]");
+        if (!painel) return;
+        renderDetalhe(painel.getAttribute("data-evolucao-painel"), tr.getAttribute("data-tipo"), true);
+      }
+      tr.addEventListener("click", activate);
+      tr.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); activate(); }
+      });
+    });
+
+    if (btnEntendi) btnEntendi.addEventListener("click", function () { fechar(true); });
+    if (btnX) btnX.addEventListener("click", function () { fechar(true); });
+    modal.addEventListener("click", function (ev) {
+      if (ev.target === modal) fechar(true);
+    });
+  }
+
+  function ensureEvolucao(cb) {
+    if (carregado) { cb(); return; }
+    if (carregando) return;
+    carregando = true;
+    const label = btnAbrir.textContent;
+    btnAbrir.disabled = true;
+    btnAbrir.textContent = "Carregando…";
+    fetch(evolucaoUrl, { headers: { Accept: "text/html" }, credentials: "same-origin" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("Falha ao carregar evolução");
+        return r.text();
+      })
+      .then(function (html) {
+        host.innerHTML = html;
+        bindEvolucao();
+        loadApex(function () {
+          carregado = true;
+          carregando = false;
+          btnAbrir.disabled = false;
+          btnAbrir.textContent = label;
+          cb();
+        });
+      })
+      .catch(function () {
+        carregando = false;
+        btnAbrir.disabled = false;
+        btnAbrir.textContent = label;
+        alert("Não foi possível carregar o relatório de evolução.");
+      });
   }
 
   function dadosPainel(painelId) {
@@ -792,6 +922,19 @@
     });
   }
 
+  btnAbrir.addEventListener("click", function () {
+    ensureEvolucao(function () {
+      whenApexReady(function () {
+        const primeiro = modal && modal.querySelector(".evolucao-painel");
+        if (primeiro) {
+          const sel = primeiro.querySelector(".evolucao-tipo-select");
+          if (sel && sel.value) renderDetalhe(primeiro.getAttribute("data-evolucao-painel"), sel.value, false);
+        }
+        abrir();
+      });
+    });
+  });
+
   function whenApexReady(cb) {
     if (typeof ApexCharts !== "undefined") {
       cb();
@@ -806,71 +949,6 @@
       }
     }, 50);
   }
-
-  modal.querySelectorAll("[data-evolucao-tab]").forEach(function (tab) {
-    tab.addEventListener("click", function () {
-      const id = tab.getAttribute("data-evolucao-tab");
-      modal.querySelectorAll("[data-evolucao-tab]").forEach(function (t) {
-        const on = t === tab;
-        t.classList.toggle("is-on", on);
-        t.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      modal.querySelectorAll("[data-evolucao-painel]").forEach(function (p) {
-        const on = p.getAttribute("data-evolucao-painel") === id;
-        p.classList.toggle("is-hidden", !on);
-        p.hidden = !on;
-      });
-      mostrarSubtab(id, "tabela");
-      const sel = modal.querySelector('[data-evolucao-painel="' + id + '"] .evolucao-tipo-select');
-      if (sel && sel.value) renderDetalhe(id, sel.value, false);
-    });
-  });
-
-  modal.querySelectorAll(".evolucao-subtab").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      const painelId = btn.getAttribute("data-painel");
-      const sub = btn.getAttribute("data-subtab");
-      mostrarSubtab(painelId, sub);
-      if (sub === "analise") {
-        const sel = modal.querySelector('[data-evolucao-painel="' + painelId + '"] .evolucao-tipo-select');
-        if (sel && sel.value) renderDetalhe(painelId, sel.value, false);
-      }
-    });
-  });
-
-  modal.querySelectorAll(".evolucao-tipo-select").forEach(function (sel) {
-    sel.addEventListener("change", function () {
-      renderDetalhe(sel.getAttribute("data-painel"), sel.value, false);
-    });
-  });
-
-  modal.querySelectorAll(".evolucao-row").forEach(function (tr) {
-    function activate() {
-      const painel = tr.closest("[data-evolucao-painel]");
-      if (!painel) return;
-      renderDetalhe(painel.getAttribute("data-evolucao-painel"), tr.getAttribute("data-tipo"), true);
-    }
-    tr.addEventListener("click", activate);
-    tr.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); activate(); }
-    });
-  });
-
-  if (btnAbrir) btnAbrir.addEventListener("click", abrir);
-  if (btnEntendi) btnEntendi.addEventListener("click", function () { fechar(true); });
-  if (btnX) btnX.addEventListener("click", function () { fechar(true); });
-  modal.addEventListener("click", function (ev) {
-    if (ev.target === modal) fechar(true);
-  });
-
-  whenApexReady(function () {
-    const primeiro = modal.querySelector(".evolucao-painel");
-    if (primeiro) {
-      const sel = primeiro.querySelector(".evolucao-tipo-select");
-      if (sel && sel.value) renderDetalhe(primeiro.getAttribute("data-evolucao-painel"), sel.value, false);
-    }
-    if (!jaViuHoje()) abrir();
-  });
 })();
 </script>
 {% endblock %}
