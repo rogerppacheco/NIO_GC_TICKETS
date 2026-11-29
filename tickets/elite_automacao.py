@@ -45,11 +45,19 @@ def elegivel_zero_touch_elite(ticket: Ticket) -> bool:
     return uf in UFS_ELITE_ZERO_TOUCH
 
 
-def elite_configurado() -> bool:
+def elite_zero_touch_ativo() -> bool:
+    """Flag de feature + webhook/token. Off = fluxo manual (ticket nasce Novo)."""
+    if not getattr(settings, "ELITE_ZERO_TOUCH_ENABLED", False):
+        return False
     return bool(
         (getattr(settings, "N8N_ELITE_WEBHOOK_URL", "") or "").strip()
         and (getattr(settings, "NIO_INTERNAL_TOKEN", "") or "").strip()
     )
+
+
+def elite_configurado() -> bool:
+    """Compat: mesmo critério de elite_zero_touch_ativo()."""
+    return elite_zero_touch_ativo()
 
 
 def token_nio_valido(recebido: str | None) -> bool:

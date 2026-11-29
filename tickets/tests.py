@@ -3944,6 +3944,7 @@ class HistoricoArquivoAuditoriaTests(TestCase):
 
 @override_settings(
     STORAGES=STORAGES_TESTE,
+    ELITE_ZERO_TOUCH_ENABLED=True,
     NIO_INTERNAL_TOKEN="nio-test-token-secreto-32chars!!",
     N8N_ELITE_WEBHOOK_URL="https://n8n.test/webhook/elite",
 )
@@ -3970,6 +3971,20 @@ class ZeroTouchEliteTests(TestCase):
         self.assertEqual(ticket.status, StatusTicket.ENCAMINHADO)
         self.assertIn("AUTOMAÇÃO TELEGRAM", ticket.resultado_status)
         self.mock_delay.assert_called_once_with(ticket.pk)
+
+    @override_settings(ELITE_ZERO_TOUCH_ENABLED=False)
+    def test_zero_touch_desligado_elite_nasce_novo(self):
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.PRIORIDADE_ELITE,
+            uf="GO",
+            pedido="OS-1b",
+            nome_cliente="Cliente",
+            solicitante_contato="61999999999",
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, StatusTicket.NOVO)
+        self.mock_delay.assert_not_called()
 
     def test_elite_fora_co_permanece_novo(self):
         ticket = Ticket.objects.create(

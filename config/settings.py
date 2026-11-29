@@ -382,6 +382,10 @@ N8N_OUTBOUND_WEBHOOK_URL = (
 N8N_WEBHOOK_URL = os.environ.get("N8N_WEBHOOK_URL", "").strip()
 
 # --- Fase 6: Zero-Touch Elite / Telegram (Portal Sir via n8n) ---
+# Off por padrão: sem bot/Telegram conectado, Elite nasce como Novo (manual).
+ELITE_ZERO_TOUCH_ENABLED = (
+    os.environ.get("ELITE_ZERO_TOUCH_ENABLED") or "False"
+).lower() in {"1", "true", "yes", "on"}
 # Token bidirecional (NIO ↔ n8n). Header: X-Nio-Token
 NIO_INTERNAL_TOKEN = (os.environ.get("NIO_INTERNAL_TOKEN") or "").strip()
 # Webhook de ENTRADA no n8n para acionar o bot (separado do outbound WhatsApp).
