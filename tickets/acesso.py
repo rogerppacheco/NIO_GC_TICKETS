@@ -379,17 +379,38 @@ def pode_ver_ticket(user, ticket: Ticket) -> bool:
 
 
 def ticket_para_usuario(user, protocolo: str, *, for_update: bool = False) -> Ticket:
-    """Carrega ticket do protocolo. Com for_update=True, usa SELECT FOR UPDATE (chame dentro de atomic())."""
-    qs = Ticket.objects.select_related(
-        "parceiro",
-        "atendente",
-        "contato",
-        "parceiro__especialista",
-        "parceiro__especialista__perfil_staff",
-    )
+    """Carrega ticket do protocolo.
+
+    for_update=True → SELECT FOR UPDATE só da tabela Ticket (of=('self',)),
+    sem select_related em FKs nullable (Postgres: "FOR UPDATE cannot be applied
+    to the nullable side of an outer join"). Chame dentro de transaction.atomic().
+    """
+    proto = protocolo.upper()
     if for_update:
-        qs = qs.select_for_update()
-    ticket = get_object_or_404(qs, protocolo=protocolo.upper())
+        # Lock apenas a linha de tickets — JOINs LEFT OUTER quebram FOR UPDATE.
+        ticket = get_object_or_404(
+            Ticket.objects.select_for_update(of=("self",)),
+            protocolo=proto,
+        )
+        # Re-hidrata FKs sem FOR UPDATE no JOIN (mesma conexão/transação).
+        ticket = Ticket.objects.select_related(
+            "parceiro",
+            "atendente",
+            "contato",
+            "parceiro__especialista",
+            "parceiro__especialista__perfil_staff",
+        ).get(pk=ticket.pk)
+    else:
+        ticket = get_object_or_404(
+            Ticket.objects.select_related(
+                "parceiro",
+                "atendente",
+                "contato",
+                "parceiro__especialista",
+                "parceiro__especialista__perfil_staff",
+            ),
+            protocolo=proto,
+        )
     if not pode_ver_ticket(user, ticket):
         raise Http404("Ticket não encontrado.")
     return ticket

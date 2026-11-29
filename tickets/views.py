@@ -11,7 +11,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import DatabaseError, OperationalError, transaction
 from django.db.models import Count, Q, Sum
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -1089,27 +1089,43 @@ def _aplicar_novo_tipo(ticket: Ticket, novo_tipo: str) -> tuple[bool, str]:
     return True, f"Tipo alterado de “{antigo}” para “{ticket.get_tipo_display()}”."
 
 
+_MSG_TICKET_EM_USO = (
+    "Este ticket está sendo modificado por outro especialista no momento. Tente novamente."
+)
+
+
+def _resposta_ticket_em_uso(request: HttpRequest, protocolo: str) -> HttpResponse:
+    """409 amigável quando o lock pessimista falha (concorrência)."""
+    if _eh_ajax(request) or "application/json" in (request.headers.get("Accept") or "").lower():
+        return JsonResponse({"ok": False, "error": _MSG_TICKET_EM_USO}, status=409)
+    messages.error(request, _MSG_TICKET_EM_USO)
+    return redirect("ticket_detalhe", protocolo=protocolo.upper())
+
+
 @login_required
 def ticket_responder(request: HttpRequest, protocolo: str) -> HttpResponse:
     proximo = _proximo_seguro(request, reverse("fila"))
 
+    # GET / abrir modal: SEM select_for_update (só inicia cronômetro).
     if request.method == "GET" or request.POST.get("action") == "abrir":
-        # Lock pessimista ao assumir/abrir o tratamento.
-        with transaction.atomic():
-            ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
-            ticket.iniciar_tratamento(request.user)
-            ticket.refresh_from_db()
+        ticket = ticket_para_usuario(request.user, protocolo)
+        ticket.iniciar_tratamento(request.user)
+        ticket.refresh_from_db()
         treat_form = TicketTreatForm(instance=ticket)
         ctx = _ctx_modal_resposta(request, ticket, treat_form)
         if _eh_ajax(request) or request.GET.get("modal") == "1":
             return render(request, "tickets/_modal_responder.html", ctx)
         return redirect(f"{reverse('ticket_detalhe', args=[ticket.protocolo])}?responder=1")
 
+    # POST mutações: lock pessimista só na tabela Ticket (of=self).
     if request.POST.get("action") == "atualizar_tipo":
-        with transaction.atomic():
-            ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
-            ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
-            ticket.refresh_from_db()
+        try:
+            with transaction.atomic():
+                ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
+                ticket.refresh_from_db()
+        except (OperationalError, DatabaseError):
+            return _resposta_ticket_em_uso(request, protocolo)
         treat_form = TicketTreatForm(instance=ticket)
         ctx = _ctx_modal_resposta(request, ticket, treat_form)
         ctx["aviso_tipo"] = texto
@@ -1123,21 +1139,24 @@ def ticket_responder(request: HttpRequest, protocolo: str) -> HttpResponse:
             messages.error(request, texto)
         return redirect(f"{reverse('ticket_detalhe', args=[ticket.protocolo])}?responder=1")
 
-    with transaction.atomic():
-        ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
-        treat_form = TicketTreatForm(request.POST, instance=ticket)
-        if treat_form.is_valid():
-            _aplicar_tratamento(request, ticket, treat_form)
-            messages.success(request, "Resposta salva.")
-            if _eh_ajax(request):
-                return JsonResponse(
-                    {
-                        "ok": True,
-                        "redirect": proximo or reverse("fila"),
-                        "message": "Resposta salva.",
-                    }
-                )
-            return redirect(proximo)
+    try:
+        with transaction.atomic():
+            ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+            treat_form = TicketTreatForm(request.POST, instance=ticket)
+            if treat_form.is_valid():
+                _aplicar_tratamento(request, ticket, treat_form)
+                messages.success(request, "Resposta salva.")
+                if _eh_ajax(request):
+                    return JsonResponse(
+                        {
+                            "ok": True,
+                            "redirect": proximo or reverse("fila"),
+                            "message": "Resposta salva.",
+                        }
+                    )
+                return redirect(proximo)
+    except (OperationalError, DatabaseError):
+        return _resposta_ticket_em_uso(request, protocolo)
 
     ctx = _ctx_modal_resposta(request, ticket, treat_form)
     if _eh_ajax(request):
@@ -1271,42 +1290,48 @@ def ticket_detalhe(request: HttpRequest, protocolo: str) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "tratar":
-            with transaction.atomic():
-                ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
-                if request.POST.get("so_atualizar_tipo"):
-                    ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
-                    if ok:
-                        messages.success(request, texto)
-                    else:
-                        messages.error(request, texto)
-                    return redirect("ticket_detalhe", protocolo=ticket.protocolo)
+            try:
+                with transaction.atomic():
+                    ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                    if request.POST.get("so_atualizar_tipo"):
+                        ok, texto = _aplicar_novo_tipo(ticket, request.POST.get("tipo") or "")
+                        if ok:
+                            messages.success(request, texto)
+                        else:
+                            messages.error(request, texto)
+                        return redirect("ticket_detalhe", protocolo=ticket.protocolo)
 
-                treat_form = TicketTreatForm(request.POST, instance=ticket)
-                if treat_form.is_valid():
-                    _aplicar_tratamento(request, ticket, treat_form)
-                    messages.success(request, "Resposta salva.")
-                    return redirect("ticket_detalhe", protocolo=ticket.protocolo)
+                    treat_form = TicketTreatForm(request.POST, instance=ticket)
+                    if treat_form.is_valid():
+                        _aplicar_tratamento(request, ticket, treat_form)
+                        messages.success(request, "Resposta salva.")
+                        return redirect("ticket_detalhe", protocolo=ticket.protocolo)
+            except (OperationalError, DatabaseError):
+                return _resposta_ticket_em_uso(request, protocolo)
         elif action == "mensagem":
             msg_form = MensagemForm(request.POST)
             if msg_form.is_valid():
-                with transaction.atomic():
-                    ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
-                    msg = msg_form.save(commit=False)
-                    msg.ticket = ticket
-                    msg.autor = request.user
-                    msg.autor_nome = request.user.get_username()
-                    msg.save()
-                    if not ticket.primeiro_atendimento_em:
-                        ticket.primeiro_atendimento_em = timezone.now()
-                        if ticket.status == StatusTicket.NOVO:
-                            ticket.status = StatusTicket.EM_ANALISE
-                        ticket.atendente = ticket.atendente or request.user
-                        ticket.save(update_fields=[
-                            "primeiro_atendimento_em",
-                            "status",
-                            "atendente",
-                            "atualizado_em",
-                        ])
+                try:
+                    with transaction.atomic():
+                        ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                        msg = msg_form.save(commit=False)
+                        msg.ticket = ticket
+                        msg.autor = request.user
+                        msg.autor_nome = request.user.get_username()
+                        msg.save()
+                        if not ticket.primeiro_atendimento_em:
+                            ticket.primeiro_atendimento_em = timezone.now()
+                            if ticket.status == StatusTicket.NOVO:
+                                ticket.status = StatusTicket.EM_ANALISE
+                            ticket.atendente = ticket.atendente or request.user
+                            ticket.save(update_fields=[
+                                "primeiro_atendimento_em",
+                                "status",
+                                "atendente",
+                                "atualizado_em",
+                            ])
+                except (OperationalError, DatabaseError):
+                    return _resposta_ticket_em_uso(request, protocolo)
                 messages.success(request, "Mensagem registrada.")
                 return redirect("ticket_detalhe", protocolo=ticket.protocolo)
         elif action == "anexo":
@@ -1321,22 +1346,25 @@ def ticket_detalhe(request: HttpRequest, protocolo: str) -> HttpResponse:
                 return redirect("ticket_detalhe", protocolo=ticket.protocolo)
         elif action == "mascara":
             mascara = get_object_or_404(Mascara, pk=request.POST.get("mascara_id"), ativo=True)
-            with transaction.atomic():
-                ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
-                conteudo = render_mascara(mascara, ticket)
-                Encaminhamento.objects.create(
-                    ticket=ticket,
-                    mascara=mascara,
-                    destino=mascara.destino,
-                    conteudo=conteudo,
-                    criado_por=request.user,
-                )
-                ticket.status = StatusTicket.ENCAMINHADO
-                ticket.destino_encaminhamento = mascara.destino
-                if not ticket.primeiro_atendimento_em:
-                    ticket.primeiro_atendimento_em = timezone.now()
-                ticket.atendente = ticket.atendente or request.user
-                ticket.save()
+            try:
+                with transaction.atomic():
+                    ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                    conteudo = render_mascara(mascara, ticket)
+                    Encaminhamento.objects.create(
+                        ticket=ticket,
+                        mascara=mascara,
+                        destino=mascara.destino,
+                        conteudo=conteudo,
+                        criado_por=request.user,
+                    )
+                    ticket.status = StatusTicket.ENCAMINHADO
+                    ticket.destino_encaminhamento = mascara.destino
+                    if not ticket.primeiro_atendimento_em:
+                        ticket.primeiro_atendimento_em = timezone.now()
+                    ticket.atendente = ticket.atendente or request.user
+                    ticket.save()
+            except (OperationalError, DatabaseError):
+                return _resposta_ticket_em_uso(request, protocolo)
             return render(
                 request,
                 "tickets/mascara_resultado.html",

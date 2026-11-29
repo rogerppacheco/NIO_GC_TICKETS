@@ -454,28 +454,18 @@ class Ticket(models.Model):
         return formatar_duracao(self.tempo_retorno_segundos)
 
     def iniciar_tratamento(self, user) -> None:
-        """Abre o modal e inicia o cronômetro com lock pessimista (evita race ao assumir)."""
-        from django.db import transaction
+        """Abre o modal e inicia o cronômetro.
 
-        with transaction.atomic():
-            locked = (
-                type(self)
-                .objects.select_for_update()
-                .filter(pk=self.pk)
-                .first()
-            )
-            if locked is None:
-                return
-            agora = timezone.now()
-            campos = ["resposta_iniciada_em", "atualizado_em"]
-            locked.resposta_iniciada_em = agora
-            if not locked.atendente and user is not None:
-                locked.atendente = user
-                campos.append("atendente")
-            locked.save(update_fields=campos)
-            self.resposta_iniciada_em = locked.resposta_iniciada_em
-            self.atendente = locked.atendente
-            self.atualizado_em = getattr(locked, "atualizado_em", self.atualizado_em)
+        Usa update condicional leve (sem SELECT FOR UPDATE + JOIN) — seguro no GET
+        do modal. O lock pessimista fica nas ações POST de salvar/tratar.
+        """
+        agora = timezone.now()
+        campos = ["resposta_iniciada_em", "atualizado_em"]
+        self.resposta_iniciada_em = agora
+        if not self.atendente_id and user is not None:
+            self.atendente = user
+            campos.append("atendente")
+        self.save(update_fields=campos)
 
     def registrar_tempo_resposta(self) -> None:
         agora = timezone.now()
