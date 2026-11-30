@@ -630,60 +630,45 @@ def osab_view(request: HttpRequest) -> HttpResponse:
             if form.is_valid():
                 arquivo = form.cleaned_data["arquivo"]
                 try:
-                    resumo = processar_osab(
-                        arquivo,
-                        arquivo.name,
-                        ano,
-                        mes,
+                    from gestao.tasks import enfileirar_importacao_osab
+
+                    lote = enfileirar_importacao_osab(
+                        arquivo=arquivo,
+                        nome_arquivo=arquivo.name,
+                        user=request.user,
                         gerencia=_gerencia_lote(request),
+                        ano=ano,
+                        mes=mes,
                     )
-                    vendas = resumo["vendas"]
-                    cad = resumo.get("parceiros") or {}
-                    aviso = (resumo.get("aviso") or "").strip()
-                    _lote(
+                    messages.success(
                         request,
-                        LoteImportacao.Tipo.OSAB,
-                        arquivo.name,
-                        True,
-                        resumo,
-                        erro=aviso[:2000] if aviso else "",
+                        f"OSAB enfileirada ({mes:02d}/{ano}): {lote.arquivo_nome}. "
+                        "O processamento roda em segundo plano — atualize a página "
+                        "em 1–3 minutos para ver o resultado (evita estouro de memória no upload).",
                     )
-                    if vendas["inseridos"] == 0 and vendas["atualizados"] == 0:
-                        msg = (
-                            f"OSAB já estava na base ({mes:02d}/{ano}): "
-                            f"nenhuma venda nova ({vendas.get('ignorados', 0)} pedido(s) já existentes). "
-                            f"Capilaridade: {resumo['capilaridade']['linhas']} TTs."
-                        )
-                    else:
-                        msg = (
-                            f"OSAB atualizada ({mes:02d}/{ano}): {vendas['inseridos']} inseridos, "
-                            f"{vendas['atualizados']} atualizados. "
-                            f"Capilaridade: {resumo['capilaridade']['linhas']} TTs."
-                        )
-                    if vendas.get("tickets_resolvidos"):
-                        msg = f"{msg} Tickets resolvidos automaticamente (OSAB Concluído): {vendas['tickets_resolvidos']}."
-                    if vendas.get("tickets_fechados"):
-                        msg = f"{msg} Tickets fechados automaticamente (OSAB Cancelado): {vendas['tickets_fechados']}."
-                    if cad:
-                        msg = f"{msg} {_msg_cadastro_osab(cad)}"
-                    messages.success(request, msg)
-                    if aviso:
-                        messages.warning(
-                            request,
-                            "Vendas gravadas, mas o recálculo de relatórios/capilaridade "
-                            f"falhou no final: {aviso}. Use o botão Recalcular OSAB.",
-                        )
                     return _voltar(request, "gestao_osab")
                 except Exception as exc:
                     _lote(request, LoteImportacao.Tipo.OSAB, arquivo.name, False, {}, str(exc))
                     messages.error(
                         request,
-                        f"Falha ao importar OSAB: {exc}. "
+                        f"Falha ao enfileirar OSAB: {exc}. "
                         "Se a base já tinha sido gravada antes do erro, "
                         "a próxima importação pode mostrar 0 inseridos — use Recalcular OSAB.",
                     )
             else:
                 messages.error(request, "Selecione um arquivo OSAB válido (.xlsb ou .xlsx).")
+    lote_pendente = (
+        _lotes_gerencia(request, LoteImportacao.Tipo.OSAB, ok=None)
+        .filter(ok=False, resumo__status__in=["enfileirado", "processando"])
+        .order_by("-criado_em")
+        .first()
+    )
+    ultimo_lote = _ultimo_lote_ok(LoteImportacao.Tipo.OSAB, request)
+    ultimo_qualquer = (
+        _lotes_gerencia(request, LoteImportacao.Tipo.OSAB, ok=None)
+        .order_by("-criado_em")
+        .first()
+    )
     return render(
         request,
         "gestao/osab.html",
@@ -696,7 +681,9 @@ def osab_view(request: HttpRequest) -> HttpResponse:
             "cadastro_osab": _cadastro_osab_view(request),
             "pode_importar": _pode_importar(request),
             "pode_enviar": _pode_enviar(request),
-            "ultima_importacao": _ultimo_lote_ok(LoteImportacao.Tipo.OSAB, request),
+            "ultima_importacao": ultimo_lote,
+            "lote_pendente": lote_pendente,
+            "ultimo_lote_osab": ultimo_qualquer,
         },
     )
 

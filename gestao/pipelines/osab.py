@@ -122,13 +122,13 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None) -> dict:
         "FORMA_PGTO",
         "PAGAMENTO",
     ])
-    existentes = {v.pedido: v for v in VendaOSAB.objects.filter(pedido__isnull=False)}
-    inseridos = atualizados = ignorados = 0
+
+    # Monta registros em lista (evita carregar todas as VendaOSAB na memória).
+    registros: list[tuple[str, object, dict]] = []
     for _, row in trabalho.iterrows():
         pedido = texto(row["PEDIDO_STR"], 100)
         dt_ref = as_aware(row["DT_REF"])
         if not pedido or dt_ref is None:
-            ignorados += 1
             continue
         pdv_nome = texto(row.get("DESCRICAO"), 150)
         dados = {
@@ -153,43 +153,70 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None) -> dict:
             dados["oferta"] = texto(row.get(col_oferta), 200)
         if col_gerencia:
             dados["gerencia"] = texto(row.get(col_gerencia), 120)
-        if pedido in existentes:
-            reg = existentes[pedido]
-            mudou_meta = False
-            if dados.get("pdv_sap") and dados["pdv_sap"] != (reg.pdv_sap or ""):
-                reg.pdv_sap = dados["pdv_sap"]
-                mudou_meta = True
-            if dados.get("nm_gc") and dados["nm_gc"] != (reg.nm_gc or ""):
-                reg.nm_gc = dados["nm_gc"]
-                mudou_meta = True
-            if dados.get("municipio") and dados["municipio"] != (reg.municipio or ""):
-                reg.municipio = dados["municipio"]
-                mudou_meta = True
-            if dados.get("oferta") and dados["oferta"] != (reg.oferta or ""):
-                reg.oferta = dados["oferta"]
-                mudou_meta = True
-            if dados.get("gerencia") and dados["gerencia"] != (reg.gerencia or ""):
-                reg.gerencia = dados["gerencia"]
-                mudou_meta = True
-            if reg.dt_ref is None or dt_ref > reg.dt_ref:
-                for k, v in dados.items():
-                    setattr(reg, k, v)
-                reg.save()
-                atualizados += 1
-            elif mudou_meta:
-                campos = [
-                    c
-                    for c in ("pdv_sap", "nm_gc", "municipio", "oferta", "gerencia")
-                    if dados.get(c)
-                ]
-                reg.save(update_fields=campos)
-                ignorados += 1
+        registros.append((pedido, dt_ref, dados))
+
+    # Libera o DataFrame cedo — planilhas OSAB são grandes.
+    del trabalho
+
+    inseridos = atualizados = ignorados = 0
+    CHUNK = 400
+    for i in range(0, len(registros), CHUNK):
+        chunk = registros[i : i + CHUNK]
+        pedidos_chunk = [p for p, _, _ in chunk]
+        existentes = {
+            v.pedido: v
+            for v in VendaOSAB.objects.filter(pedido__in=pedidos_chunk)
+        }
+        criar: list[VendaOSAB] = []
+        for pedido, dt_ref, dados in chunk:
+            if pedido in existentes:
+                reg = existentes[pedido]
+                if reg.pk is None:
+                    # Duplicata na mesma planilha ainda não persistida neste chunk.
+                    if reg.dt_ref is None or dt_ref > reg.dt_ref:
+                        for k, v in dados.items():
+                            setattr(reg, k, v)
+                    ignorados += 1
+                    continue
+                mudou_meta = False
+                if dados.get("pdv_sap") and dados["pdv_sap"] != (reg.pdv_sap or ""):
+                    reg.pdv_sap = dados["pdv_sap"]
+                    mudou_meta = True
+                if dados.get("nm_gc") and dados["nm_gc"] != (reg.nm_gc or ""):
+                    reg.nm_gc = dados["nm_gc"]
+                    mudou_meta = True
+                if dados.get("municipio") and dados["municipio"] != (reg.municipio or ""):
+                    reg.municipio = dados["municipio"]
+                    mudou_meta = True
+                if dados.get("oferta") and dados["oferta"] != (reg.oferta or ""):
+                    reg.oferta = dados["oferta"]
+                    mudou_meta = True
+                if dados.get("gerencia") and dados["gerencia"] != (reg.gerencia or ""):
+                    reg.gerencia = dados["gerencia"]
+                    mudou_meta = True
+                if reg.dt_ref is None or dt_ref > reg.dt_ref:
+                    for k, v in dados.items():
+                        setattr(reg, k, v)
+                    reg.save()
+                    atualizados += 1
+                elif mudou_meta:
+                    campos = [
+                        c
+                        for c in ("pdv_sap", "nm_gc", "municipio", "oferta", "gerencia")
+                        if dados.get(c)
+                    ]
+                    reg.save(update_fields=campos)
+                    ignorados += 1
+                else:
+                    ignorados += 1
             else:
-                ignorados += 1
-        else:
-            novo = VendaOSAB.objects.create(pedido=pedido, **dados)
-            existentes[pedido] = novo
-            inseridos += 1
+                obj = VendaOSAB(pedido=pedido, **dados)
+                criar.append(obj)
+                existentes[pedido] = obj
+                inseridos += 1
+        if criar:
+            VendaOSAB.objects.bulk_create(criar, batch_size=200)
+
     from tickets.services import (
         fechar_tickets_osab_cancelado,
         resolver_tickets_osab_concluido,
@@ -919,6 +946,8 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
 
 
 def processar_osab(arquivo, nome_arquivo: str, ano: int, mes: int, gerencia: str = "") -> dict:
+    import gc
+
     from ..excel import ler_planilha
     from tickets.acesso import ids_parceiros_da_gerencia
 
@@ -931,6 +960,8 @@ def processar_osab(arquivo, nome_arquivo: str, ano: int, mes: int, gerencia: str
     # corretamente mostra 0 inseridos — por isso o pós-processamento não pode
     # derrubar o lote inteiro como falha.
     vendas = persistir_vendas_osab(df)
+    del df
+    gc.collect()
     cadastro = sincronizar_parceiros_osab()
     recorte = None
     gerencia = (gerencia or "").strip()
