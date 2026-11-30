@@ -95,6 +95,7 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
             "tt_backoffice",
             "solicitante_nome",
             "solicitante_contato",
+            "problema_ti",
             "observacoes",
             "descricao",
             "evidencias",
@@ -104,6 +105,7 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
             "tt_backoffice",
             "documento_cliente",
             "solicitante_contato",
+            "problema_ti",
             "observacoes",
             "descricao",
             "evidencias",
@@ -616,6 +618,7 @@ LABELS_SIMPLES = {
     "data_alternativa": "Opção 2 — Data",
     "turno_alternativo": "Opção 2 — Turno",
     "motivo_reparo": "Solicitação",
+    "problema_ti": "Tipo de problema",
     "evidencias": "Evidências (anexo)",
     "sa": "SA",
     "tipo_pendencia": "Tipo da pendência",
@@ -631,6 +634,7 @@ LABELS_POR_TIPO: dict[str, dict[str, str]] = {
     TipoDemanda.ABRIR_CHAMADO_TI: {
         "tt_vendedor": "TT do vendedor",
         "tt_backoffice": "TT do backoffice de cadastro do pedido com problema",
+        "problema_ti": "Tipo de problema",
         "observacoes": "Etapa do erro",
         "solicitante_nome": "Login / nome",
         "solicitante_contato": "Telefone de contato com o cliente",
@@ -752,6 +756,7 @@ CAMPOS_CONTEXTO_RESPOSTA: dict[str, list[str]] = {
         "documento_cliente",
         "pedido",
         "solicitante_contato",
+        "problema_ti",
         "observacoes",
         "descricao",
     ],
@@ -845,6 +850,9 @@ def valor_campo_ticket(ticket, name: str) -> str:
     if name == "descricao":
         texto = (getattr(ticket, "descricao_para_exibicao", None) or getattr(ticket, "descricao", "") or "").strip()
         return texto or "—"
+    if name == "problema_ti":
+        problema = getattr(ticket, "problema_ti", None)
+        return (problema.nome if problema else "") or "—"
     valor = getattr(ticket, name, None)
     if valor in (None, ""):
         return "—"

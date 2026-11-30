@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Problemas TI · NIO ESPECIALISTA Tickets{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>Tipos de problema (TI)</h1>
+    <p>Lista usada na demanda <strong>Abrir chamado com TI</strong>. Qualquer especialista pode incluir novos itens para mapear os problemas.</p>
+  </div>
+  <a class="btn btn-primary" href="{% url 'problema_ti_novo' %}">Novo problema</a>
+</div>
+<div class="panel">
+  <div class="panel-b" style="padding:0">
+    <table class="table" style="width:100%;border-collapse:collapse">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:0.75rem 1rem">Problema</th>
+          <th style="text-align:left;padding:0.75rem 1rem">Ordem</th>
+          <th style="text-align:left;padding:0.75rem 1rem">Status</th>
+          <th style="text-align:right;padding:0.75rem 1rem"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in problemas %}
+        <tr style="border-top:1px solid var(--line)">
+          <td style="padding:0.75rem 1rem"><strong>{{ p.nome }}</strong></td>
+          <td style="padding:0.75rem 1rem">{{ p.ordem }}</td>
+          <td style="padding:0.75rem 1rem">{% if p.ativo %}Ativo{% else %}Inativo{% endif %}</td>
+          <td style="padding:0.75rem 1rem;text-align:right;display:flex;gap:0.4rem;justify-content:flex-end;flex-wrap:wrap">
+            <a class="btn btn-secondary" href="{% url 'problema_ti_editar' p.pk %}">Editar</a>
+            <form method="post" action="{% url 'problema_ti_toggle' p.pk %}">
+              {% csrf_token %}
+              <button class="btn btn-secondary" type="submit">{% if p.ativo %}Desativar{% else %}Ativar{% endif %}</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="4" style="padding:1rem" class="help">Nenhum tipo cadastrado. Clique em Novo problema.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

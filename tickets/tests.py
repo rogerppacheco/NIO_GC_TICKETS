@@ -25,6 +25,7 @@ from .models import (
     Parceiro,
     PerfilStaff,
     Prioridade,
+    ProblemaChamadoTI,
     Recorrencia,
     StatusTicket,
     Ticket,
@@ -415,6 +416,7 @@ class MatrizOperacaoDemandaTests(TestCase):
         cfg = schema_tipo(TipoDemanda.ABRIR_CHAMADO_TI)
         self.assertIn("solicitante_contato", cfg["obrigatorios"])
         self.assertIn("documento_cliente", cfg["obrigatorios"])
+        self.assertIn("problema_ti", cfg["obrigatorios"])
         self.assertNotIn("pedido", cfg["obrigatorios"])
         form = TicketCreateForm(
             data={
@@ -436,6 +438,7 @@ class MatrizOperacaoDemandaTests(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("solicitante_contato", form.errors)
         self.assertIn("documento_cliente", form.errors)
+        self.assertIn("problema_ti", form.errors)
 
     def test_mascara_ti_sem_login_duplicado(self):
         from tickets.management.commands.seed_nio import MASCARAS
@@ -4176,4 +4179,100 @@ class RevisaoDescricaoIATests(TestCase):
         self.assertIn(self.ticket.pk, ids_enfileirados)
         self.assertNotIn(revisado.pk, ids_enfileirados)
         self.assertEqual(apply_async.call_args_list[0].kwargs.get("countdown"), 0)
+
+
+@override_settings(STORAGES=STORAGES_TESTE)
+class ProblemaChamadoTITests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.spec = User.objects.create_user(
+            "spec_ti", "spec.ti@x.com", "x", is_staff=True, first_name="Spec"
+        )
+        PerfilStaff.objects.create(user=self.spec, papel=PerfilStaff.Papel.ESPECIALISTA)
+        self.pdv = Parceiro.objects.create(codigo_pdv="TI1", nome="PDV TI")
+        self.problema, _ = ProblemaChamadoTI.objects.get_or_create(
+            nome="Pedido com BA OCO",
+            defaults={"ativo": True, "ordem": 10, "criado_por": self.spec},
+        )
+        if not self.problema.ativo:
+            self.problema.ativo = True
+            self.problema.save(update_fields=["ativo"])
+        self.inativo, _ = ProblemaChamadoTI.objects.get_or_create(
+            nome="Problema antigo (teste)",
+            defaults={"ativo": False, "ordem": 99},
+        )
+        if self.inativo.ativo:
+            self.inativo.ativo = False
+            self.inativo.save(update_fields=["ativo"])
+
+    def test_schema_exige_problema_ti(self):
+        cfg = schema_tipo(TipoDemanda.ABRIR_CHAMADO_TI)
+        self.assertIn("problema_ti", cfg["campos"])
+        self.assertIn("problema_ti", cfg["obrigatorios"])
+        self.assertEqual(
+            LABELS_POR_TIPO[TipoDemanda.ABRIR_CHAMADO_TI]["problema_ti"],
+            "Tipo de problema",
+        )
+
+    def test_create_salva_fk_e_ignora_inativo_no_select(self):
+        form = TicketCreateForm(
+            data={
+                "parceiro": str(self.pdv.pk),
+                "tipo": TipoDemanda.ABRIR_CHAMADO_TI,
+                "tt_vendedor": "TT1",
+                "tt_backoffice": "TT2",
+                "documento_cliente": "12345678901",
+                "solicitante_contato": "61999999999",
+                "problema_ti": str(self.problema.pk),
+                "observacoes": "Etapa pagamento",
+                "descricao": "Erro ao inputar",
+            },
+            files=MultiValueDict(
+                {
+                    "evidencias": [
+                        SimpleUploadedFile("e.jpeg", b"x", content_type="image/jpeg")
+                    ]
+                }
+            ),
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        ticket = form.save()
+        self.assertEqual(ticket.problema_ti_id, self.problema.pk)
+        qs_ids = list(
+            form.fields["problema_ti"].queryset.values_list("pk", flat=True)
+        )
+        self.assertIn(self.problema.pk, qs_ids)
+        self.assertNotIn(self.inativo.pk, qs_ids)
+
+    def test_especialista_cria_e_desativa_problema(self):
+        self.client.force_login(self.spec)
+        r = self.client.post(
+            reverse("problema_ti_novo"),
+            {"nome": "Falha no app de vendas", "ordem": "30", "ativo": "on"},
+        )
+        self.assertEqual(r.status_code, 302)
+        criado = ProblemaChamadoTI.objects.get(nome="Falha no app de vendas")
+        self.assertTrue(criado.ativo)
+        self.assertEqual(criado.criado_por_id, self.spec.pk)
+
+        r = self.client.post(reverse("problema_ti_toggle", args=[criado.pk]))
+        self.assertEqual(r.status_code, 302)
+        criado.refresh_from_db()
+        self.assertFalse(criado.ativo)
+
+    def test_mascara_inclui_tipo_problema(self):
+        from tickets.services import render_mascara
+
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.ABRIR_CHAMADO_TI,
+            problema_ti=self.problema,
+            observacoes="Etapa X",
+            descricao="Cenário Y",
+        )
+        texto = render_mascara(
+            Mascara(template="Problema: {{tipo_problema}} / {{problema_ti}}"),
+            ticket,
+        )
+        self.assertIn("PEDIDO COM BA OCO", texto)
 

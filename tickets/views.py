@@ -35,6 +35,7 @@ from .acesso import (
     escopo_parceiros,
     especialistas_seletor_fila,
     gerencia_de,
+    especialista_ou_gestor_required,
     gestor_required,
     listar_gerencias,
     parceiro_de,
@@ -67,6 +68,7 @@ from .forms import (
     LoginForm,
     MascaraForm,
     MensagemForm,
+    ProblemaChamadoTIForm,
     ParceiroForm,
     StaffPerfilForm,
     TicketCreateForm,
@@ -83,6 +85,7 @@ from .models import (
     Mensagem,
     Parceiro,
     PerfilStaff,
+    ProblemaChamadoTI,
     StatusTicket,
     Ticket,
     TipoDemanda,
@@ -1714,6 +1717,53 @@ def parceiro_excluir(request: HttpRequest, pk: int) -> HttpResponse:
     parceiro.delete()
     messages.success(request, f"Parceiro {nome} excluído.")
     return redirect("parceiros")
+
+
+@especialista_ou_gestor_required
+def problemas_ti_lista(request: HttpRequest) -> HttpResponse:
+    return render(
+        request,
+        "tickets/problemas_ti.html",
+        {"problemas": ProblemaChamadoTI.objects.all()},
+    )
+
+
+@especialista_ou_gestor_required
+def problema_ti_form(request: HttpRequest, pk: int | None = None) -> HttpResponse:
+    instance = get_object_or_404(ProblemaChamadoTI, pk=pk) if pk else None
+    if request.method == "POST":
+        form = ProblemaChamadoTIForm(request.POST, instance=instance)
+        if form.is_valid():
+            obj = form.save(commit=False)
+            if instance is None:
+                obj.criado_por = request.user
+            obj.save()
+            messages.success(request, "Tipo de problema salvo.")
+            return redirect("problemas_ti")
+    else:
+        form = ProblemaChamadoTIForm(instance=instance)
+    return render(
+        request,
+        "tickets/problema_ti_form.html",
+        {
+            "form": form,
+            "titulo": "Editar tipo de problema" if instance else "Novo tipo de problema",
+            "problema": instance,
+        },
+    )
+
+
+@especialista_ou_gestor_required
+@require_POST
+def problema_ti_toggle(request: HttpRequest, pk: int) -> HttpResponse:
+    problema = get_object_or_404(ProblemaChamadoTI, pk=pk)
+    problema.ativo = not problema.ativo
+    problema.save(update_fields=["ativo"])
+    messages.success(
+        request,
+        f"“{problema.nome}” {'ativado' if problema.ativo else 'desativado'}.",
+    )
+    return redirect("problemas_ti")
 
 
 @gestor_required

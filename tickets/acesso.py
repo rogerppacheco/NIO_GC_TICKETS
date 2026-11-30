@@ -442,6 +442,19 @@ def gestor_required(view_func):
     return _wrapped
 
 
+def especialista_ou_gestor_required(view_func):
+    """Especialista ou gestor — catálogos operacionais (ex.: tipos de problema TI)."""
+
+    @login_required
+    @wraps(view_func)
+    def _wrapped(request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        if not (eh_especialista(request.user) or eh_admin(request.user)):
+            raise Http404("Página não encontrada.")
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped
+
+
 def equipe_required(view_func):
     @login_required
     @wraps(view_func)

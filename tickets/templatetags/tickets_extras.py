@@ -96,6 +96,7 @@ _DEMANDA_COL_SPAN = {
     "observacoes": 12,
     "endereco_completo": 12,
     "motivo_reparo": 12,
+    "problema_ti": 12,
     "variacao_sem_slot": 12,
     "evidencias": 12,
 }

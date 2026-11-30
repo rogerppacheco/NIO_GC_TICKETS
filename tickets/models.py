@@ -307,6 +307,14 @@ class Ticket(models.Model):
         help_text="Versão revisada por IA para leitura; a descrição original permanece intacta.",
     )
     observacoes = models.TextField(blank=True)
+    problema_ti = models.ForeignKey(
+        "ProblemaChamadoTI",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="tickets",
+        verbose_name="Tipo de problema",
+    )
 
     # Tratamento (espelha planilha: STATUS / RETORNO / DETALHES)
     resultado_status = models.CharField(
@@ -646,6 +654,30 @@ class HistoricoArquivo(models.Model):
         return f"{self.get_acao_display()} · {self.nome_arquivo} · {self.data_acao:%d/%m/%Y %H:%M}"
 
 
+class ProblemaChamadoTI(models.Model):
+    """Catálogo de tipos de problema para a demanda Abrir chamado com TI."""
+
+    nome = models.CharField(max_length=180, unique=True)
+    ativo = models.BooleanField(default=True)
+    ordem = models.PositiveIntegerField(default=0)
+    criado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="problemas_chamado_ti",
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["ordem", "nome"]
+        verbose_name = "Problema chamado TI"
+        verbose_name_plural = "Problemas chamado TI"
+
+    def __str__(self) -> str:
+        return self.nome
+
+
 class Mascara(models.Model):
     """Templates padrão para encaminhar a outras áreas (ex.: Grupo Elite)."""
 
@@ -666,7 +698,8 @@ class Mascara(models.Model):
             "{{data_2}} {{turno_2}} {{nome_cliente}} {{data_instalacao}} {{nome_gc}} "
             "{{descricao}} {{observacoes}} {{solicitante}} {{contato}} {{tt}} "
             "{{tt_vendedor}} {{tt_backoffice}} {{os}} {{sa}} {{tipo_pendencia}} "
-            "{{recorrencia}} {{variacao_sem_slot}} {{cargo}} {{rg}} {{email}}"
+            "{{recorrencia}} {{variacao_sem_slot}} {{cargo}} {{rg}} {{email}} "
+            "{{tipo_problema}} {{problema_ti}}"
         )
     )
     ativo = models.BooleanField(default=True)

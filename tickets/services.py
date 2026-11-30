@@ -152,6 +152,12 @@ def ticket_context(ticket: Ticket) -> dict[str, Any]:
         "status_agendamento": (ticket.retorno_dados or {}).get("status_agendamento", ""),
         "etapa_erro": ticket.observacoes or ticket.descricao_para_exibicao or ticket.descricao,
         "detalhe_cenario": ticket.descricao_para_exibicao or ticket.descricao,
+        "tipo_problema": (
+            ticket.problema_ti.nome if getattr(ticket, "problema_ti_id", None) else ""
+        ),
+        "problema_ti": (
+            ticket.problema_ti.nome if getattr(ticket, "problema_ti_id", None) else ""
+        ),
         "login_bo": ticket.tt_backoffice,
         "login_vendedor": ticket.tt_vendedor or ticket.solicitante_nome,
         "nome_gc": _nome_atendente(ticket),

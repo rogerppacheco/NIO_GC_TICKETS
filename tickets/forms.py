@@ -15,6 +15,7 @@ from .models import (
     Mensagem,
     Parceiro,
     PerfilStaff,
+    ProblemaChamadoTI,
     StatusTicket,
     Ticket,
     TipoDemanda,
@@ -518,6 +519,12 @@ class TicketCreateForm(forms.ModelForm):
         choices=MOTIVO_REPARO_CHOICES,
         label="Solicitação",
     )
+    problema_ti = forms.ModelChoiceField(
+        required=False,
+        queryset=ProblemaChamadoTI.objects.none(),
+        label="Tipo de problema",
+        empty_label="Selecione o tipo de problema",
+    )
 
     class Meta:
         model = Ticket
@@ -547,6 +554,7 @@ class TicketCreateForm(forms.ModelForm):
             "turno_alternativo",
             "descricao",
             "observacoes",
+            "problema_ti",
             "sa",
             "tipo_pendencia",
             "recorrencia",
@@ -628,6 +636,14 @@ class TicketCreateForm(forms.ModelForm):
         # Label padrão de documento: obrigatório só quando o schema exige
         if "documento_cliente" in self.fields:
             self.fields["documento_cliente"].label = "CPF / CNPJ"
+        if "problema_ti" in self.fields:
+            self.fields["problema_ti"].queryset = ProblemaChamadoTI.objects.filter(
+                ativo=True
+            ).order_by("ordem", "nome")
+            self.fields["problema_ti"].required = False
+            self.fields["problema_ti"].label = LABELS_SIMPLES.get(
+                "problema_ti", "Tipo de problema"
+            )
         self.order_fields(
             [
                 "parceiro",
@@ -661,6 +677,7 @@ class TicketCreateForm(forms.ModelForm):
                 "tipo_pendencia",
                 "recorrencia",
                 "motivo_reparo",
+                "problema_ti",
                 "descricao",
                 "observacoes",
                 "evidencias",
@@ -895,6 +912,23 @@ class MascaraForm(forms.ModelForm):
                     "placeholder": "Ex.: prioridade_elite,agendar_reagendar (vazio = todos)"
                 }
             ),
+        }
+
+
+class ProblemaChamadoTIForm(forms.ModelForm):
+    class Meta:
+        model = ProblemaChamadoTI
+        fields = ["nome", "ordem", "ativo"]
+        widgets = {
+            "nome": forms.TextInput(
+                attrs={"placeholder": "Ex.: Pedido com BA OCO", "maxlength": "180"}
+            ),
+            "ordem": forms.NumberInput(attrs={"min": "0", "step": "1"}),
+        }
+        labels = {
+            "nome": "Tipo de problema",
+            "ordem": "Ordem na lista",
+            "ativo": "Ativo (aparece no formulário)",
         }
 
 

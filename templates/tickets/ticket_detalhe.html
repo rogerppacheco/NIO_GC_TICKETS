@@ -78,6 +78,8 @@
                   {% include "tickets/_descricao_ia.html" with ticket=ticket label=lbl %}
                 {% endwith %}
               </div>
+            {% elif key == "problema_ti" %}
+              <div class="full kv"><label>{{ labels_tipo.problema_ti|default:"Tipo de problema" }}</label><div>{{ ticket.problema_ti.nome|default:"—" }}</div></div>
             {% elif key == "observacoes" %}
               <div class="full kv"><label>{{ labels_tipo.observacoes|default:"Observações" }}</label><div class="long-text">{{ ticket.observacoes|texto_formatado }}</div></div>
             {% elif key == "sa" %}
