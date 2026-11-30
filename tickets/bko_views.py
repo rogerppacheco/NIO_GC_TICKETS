@@ -1,0 +1,297 @@
+"""Portal Projeto BKO — equipe (ranking) e PDV (scorecard próprio)."""
+from __future__ import annotations
+
+import csv
+import io
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.http import Http404, HttpRequest, HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_POST
+
+from gestao.excel import ler_planilha, resolver_coluna
+
+from .acesso import (
+    eh_admin,
+    eh_especialista,
+    eh_gerencia,
+    parceiro_de,
+    parceiros_visiveis,
+    tem_acesso_interno,
+)
+from .bko_forms import (
+    BkoAbrirCompetenciaForm,
+    BkoAvaliacaoManualForm,
+    BkoCompetenciaForm,
+    BkoMatchImportForm,
+)
+from .bko_service import (
+    PESOS,
+    anomes_atual,
+    fechar_competencia,
+    garantir_competencia,
+    importar_match_serasa,
+    label_anomes,
+    medias_carteira,
+    reabrir_competencia,
+    recalcular_todas,
+    sincronizar_avaliacoes,
+)
+from .models import BkoAvaliacaoParceiro, BkoCompetencia, Parceiro
+
+
+def _equipe_bko(user) -> bool:
+    return tem_acesso_interno(user) and (
+        eh_especialista(user) or eh_admin(user) or eh_gerencia(user)
+    )
+
+
+def _parceiro_portal(request: HttpRequest) -> Parceiro | None:
+    return parceiro_de(request.user)
+
+
+@login_required
+def bko_portal(request: HttpRequest) -> HttpResponse:
+    if _equipe_bko(request.user):
+        return bko_equipe(request)
+    pdv = _parceiro_portal(request)
+    if pdv:
+        return bko_pdv(request, pdv)
+    raise Http404("Projeto BKO disponível para equipe NIO ou PDV logado.")
+
+
+@login_required
+def bko_equipe(request: HttpRequest) -> HttpResponse:
+    if not _equipe_bko(request.user):
+        raise Http404("Página não encontrada.")
+
+    anomes_q = request.GET.get("anomes")
+    if anomes_q and str(anomes_q).isdigit():
+        competencia = garantir_competencia(int(anomes_q))
+    else:
+        competencia = (
+            BkoCompetencia.objects.order_by("-anomes").first()
+            or garantir_competencia(anomes_atual())
+        )
+
+    if request.method == "POST":
+        action = request.POST.get("action") or ""
+        if competencia.status == BkoCompetencia.Status.FECHADA and action not in {
+            "reabrir",
+            "abrir_competencia",
+        }:
+            messages.error(request, "Competência fechada. Reabra para editar.")
+            return redirect(f"{request.path}?anomes={competencia.anomes}")
+
+        if action == "abrir_competencia":
+            form_abrir = BkoAbrirCompetenciaForm(request.POST)
+            if form_abrir.is_valid():
+                competencia = garantir_competencia(form_abrir.cleaned_data["anomes"])
+                sync = sincronizar_avaliacoes(competencia)
+                messages.success(
+                    request,
+                    f"Competência {label_anomes(competencia.anomes)} pronta "
+                    f"({sync['criados']} novos, {sync['atualizados']} atualizados).",
+                )
+                return redirect(f"{request.path}?anomes={competencia.anomes}")
+            messages.error(request, "Informe a competência no formato AAAAMM.")
+        elif action == "salvar_canal":
+            form = BkoCompetenciaForm(request.POST, instance=competencia)
+            if form.is_valid():
+                form.save()
+                recalcular_todas(competencia)
+                messages.success(request, "Canal Local salvo e pontos recalculados.")
+            else:
+                messages.error(request, "Revise os valores do Canal Local.")
+        elif action == "sincronizar":
+            sync = sincronizar_avaliacoes(competencia, forcar_auto=False)
+            messages.success(
+                request,
+                f"Sincronizado: {sync['criados']} novos, {sync['atualizados']} atualizados.",
+            )
+        elif action == "fechar":
+            fechar_competencia(competencia, request.user)
+            messages.success(request, "Competência fechada.")
+        elif action == "reabrir":
+            if not eh_admin(request.user):
+                messages.error(request, "Só gestor pode reabrir competência.")
+            else:
+                reabrir_competencia(competencia)
+                messages.success(request, "Competência reaberta.")
+        return redirect(f"{request.path}?anomes={competencia.anomes}")
+
+    visiveis = set(parceiros_visiveis(request.user).values_list("pk", flat=True))
+    avaliacoes = list(
+        competencia.avaliacoes.select_related("parceiro")
+        .filter(parceiro_id__in=visiveis)
+        .order_by("-aderencia_pct", "parceiro__nome")
+    )
+    competencias = BkoCompetencia.objects.order_by("-anomes")[:18]
+    return render(
+        request,
+        "tickets/bko_equipe.html",
+        {
+            "competencia": competencia,
+            "competencias": competencias,
+            "avaliacoes": avaliacoes,
+            "form_canal": BkoCompetenciaForm(instance=competencia),
+            "form_abrir": BkoAbrirCompetenciaForm(initial={"anomes": anomes_atual()}),
+            "form_import": BkoMatchImportForm(),
+            "pesos": PESOS,
+            "medias": medias_carteira(competencia),
+            "label_anomes": label_anomes(competencia.anomes),
+        },
+    )
+
+
+@login_required
+def bko_avaliacao_editar(request: HttpRequest, pk: int) -> HttpResponse:
+    if not _equipe_bko(request.user):
+        raise Http404("Página não encontrada.")
+    av = get_object_or_404(
+        BkoAvaliacaoParceiro.objects.select_related("competencia", "parceiro"),
+        pk=pk,
+    )
+    if av.parceiro_id not in set(
+        parceiros_visiveis(request.user).values_list("pk", flat=True)
+    ):
+        raise Http404("Página não encontrada.")
+    if av.competencia.status == BkoCompetencia.Status.FECHADA:
+        messages.error(request, "Competência fechada.")
+        return redirect("bko_portal")
+
+    if request.method == "POST":
+        form = BkoAvaliacaoManualForm(request.POST, instance=av)
+        if form.is_valid():
+            obj = form.save(commit=False)
+            # Marca origem manual nos campos enviados
+            for campo, origem in [
+                ("match_pct", "origem_match"),
+                ("churn_m3_vol_pct", "origem_churn"),
+                ("spd_pct", "origem_spd"),
+                ("fpd_pct", "origem_fpd"),
+                ("aproveitamento_pct", "origem_aproveitamento"),
+            ]:
+                if campo in form.changed_data and getattr(obj, campo) is not None:
+                    setattr(obj, origem, BkoAvaliacaoParceiro.Origem.MANUAL)
+            from .bko_service import aplicar_pontos
+
+            aplicar_pontos(obj, av.competencia)
+            obj.ajustado_por = request.user
+            obj.save()
+            messages.success(request, f"Avaliação de {av.parceiro.nome} atualizada.")
+            return redirect(f"{reverse('bko_portal')}?anomes={av.competencia.anomes}")
+    else:
+        form = BkoAvaliacaoManualForm(instance=av)
+
+    return render(
+        request,
+        "tickets/bko_avaliacao_form.html",
+        {
+            "form": form,
+            "avaliacao": av,
+            "competencia": av.competencia,
+            "pesos": PESOS,
+        },
+    )
+
+
+@login_required
+@require_POST
+def bko_import_match(request: HttpRequest) -> HttpResponse:
+    if not _equipe_bko(request.user):
+        raise Http404("Página não encontrada.")
+    anomes = request.POST.get("anomes") or anomes_atual()
+    competencia = get_object_or_404(BkoCompetencia, anomes=int(anomes))
+    form = BkoMatchImportForm(request.POST, request.FILES)
+    if not form.is_valid():
+        messages.error(request, "Selecione um arquivo válido.")
+        return redirect(f"{reverse('bko_portal')}?anomes={competencia.anomes}")
+
+    arquivo = form.cleaned_data["arquivo"]
+    nome = getattr(arquivo, "name", "match.csv") or "match.csv"
+    linhas: list[dict] = []
+    try:
+        if nome.lower().endswith(".csv"):
+            raw = arquivo.read()
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("latin-1")
+            reader = csv.DictReader(io.StringIO(text))
+            for row in reader:
+                linhas.append(
+                    {
+                        "codigo_pdv": row.get("codigo_pdv")
+                        or row.get("pdv")
+                        or row.get("PDV")
+                        or row.get("nome"),
+                        "match_pct": row.get("match_pct")
+                        or row.get("match")
+                        or row.get("Match")
+                        or row.get("percentual"),
+                    }
+                )
+        else:
+            df = ler_planilha(arquivo, nome)
+            col_pdv = resolver_coluna(
+                df, ["codigo_pdv", "CODIGO_PDV", "pdv", "PDV", "DESC_APELIDO", "nm_pdv_rel", "nome"]
+            )
+            col_match = resolver_coluna(
+                df, ["match_pct", "match", "Match", "MATCH", "percentual", "%"]
+            )
+            if not col_pdv or not col_match:
+                raise ValueError("Colunas necessárias: codigo_pdv/pdv/nome e match_pct.")
+            for _, row in df.iterrows():
+                linhas.append(
+                    {
+                        "codigo_pdv": row.get(col_pdv),
+                        "match_pct": row.get(col_match),
+                    }
+                )
+        resultado = importar_match_serasa(competencia, linhas)
+        messages.success(
+            request,
+            f"Match Serasa: {resultado['ok']} PDVs atualizados.",
+        )
+        for err in resultado["erros"][:8]:
+            messages.warning(request, err)
+    except Exception as exc:  # noqa: BLE001
+        messages.error(request, f"Falha no import: {exc}")
+    return redirect(f"/abrir/bko/?anomes={competencia.anomes}")
+
+
+def bko_pdv(request: HttpRequest, pdv: Parceiro) -> HttpResponse:
+    competencia = (
+        BkoCompetencia.objects.filter(status=BkoCompetencia.Status.FECHADA)
+        .order_by("-anomes")
+        .first()
+    )
+    # PDV também vê competência aberta da própria avaliação (rascunho)
+    if not competencia:
+        competencia = BkoCompetencia.objects.order_by("-anomes").first()
+
+    avaliacao = None
+    if competencia:
+        avaliacao = (
+            BkoAvaliacaoParceiro.objects.filter(
+                competencia=competencia, parceiro=pdv
+            )
+            .select_related("competencia")
+            .first()
+        )
+
+    return render(
+        request,
+        "tickets/bko_pdv.html",
+        {
+            "parceiro": pdv,
+            "competencia": competencia,
+            "avaliacao": avaliacao,
+            "pesos": PESOS,
+            "label_anomes": label_anomes(competencia.anomes) if competencia else "",
+            "somente_fechada": True,
+        },
+    )

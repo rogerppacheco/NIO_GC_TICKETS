@@ -93,6 +93,7 @@ class ParceiroForm(forms.ModelForm):
             "endereco",
             "emails_empresario",
             "ativo",
+            "bko_ativo",
             "especialista",
         ]
         help_texts = {
@@ -105,6 +106,7 @@ class ParceiroForm(forms.ModelForm):
                 "Define Regular (>6 meses) ou Iniciante (≤6 meses) no ranking de VB."
             ),
             "emails_empresario": "Separe vários e-mails com vírgula ou uma linha por endereço.",
+            "bko_ativo": "Inclui o PDV no ranking e na apuração mensal do Projeto BKO.",
         }
         widgets = {
             "endereco": forms.Textarea(attrs={"rows": 3}),

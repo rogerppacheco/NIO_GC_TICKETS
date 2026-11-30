@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}Projeto BKO · {{ label_anomes }}{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>Projeto BKO</h1>
+    <p>Matriz mensal de qualidade — pesos SPD {{ pesos.spd }}, FPD {{ pesos.fpd }}, Match {{ pesos.match }}, Aproveitamento {{ pesos.aproveitamento }}, Churn {{ pesos.churn }}.</p>
+  </div>
+  <a class="btn btn-secondary" href="{% url 'portal_inicio' %}">Voltar ao portal</a>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-b" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end">
+    <form method="get" style="display:flex;gap:0.5rem;align-items:end;flex-wrap:wrap">
+      <div>
+        <label for="id_anomes_sel">Competência</label>
+        <select name="anomes" id="id_anomes_sel" class="fila-pick" onchange="this.form.submit()">
+          {% for c in competencias %}
+            <option value="{{ c.anomes }}" {% if c.anomes == competencia.anomes %}selected{% endif %}>
+              {{ c.anomes|stringformat:"d" }} · {{ c.get_status_display }}
+            </option>
+          {% empty %}
+            <option value="{{ competencia.anomes }}">{{ competencia.anomes }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </form>
+    <form method="post" style="display:flex;gap:0.5rem;align-items:end;flex-wrap:wrap">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="abrir_competencia">
+      <div>
+        <label for="{{ form_abrir.anomes.id_for_label }}">Abrir mês</label>
+        {{ form_abrir.anomes }}
+      </div>
+      <button class="btn btn-primary" type="submit">Abrir / sync</button>
+    </form>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="sincronizar">
+      <button class="btn btn-secondary" type="submit" {% if competencia.status == 'fechada' %}disabled{% endif %}>Sincronizar fontes</button>
+    </form>
+    {% if competencia.status == 'aberta' %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="fechar">
+      <button class="btn btn-primary" type="submit">Fechar competência</button>
+    </form>
+    {% else %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="reabrir">
+      <button class="btn btn-secondary" type="submit">Reabrir</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Canal Local · {{ label_anomes }}</h2></div>
+  <div class="panel-b">
+    <form method="post" class="form-grid">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="salvar_canal">
+      {% for field in form_canal %}
+        <div>
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+        </div>
+      {% endfor %}
+      <div class="full">
+        <button class="btn btn-primary" type="submit" {% if competencia.status == 'fechada' %}disabled{% endif %}>Salvar Canal Local</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Import Match Serasa</h2></div>
+  <div class="panel-b">
+    <form method="post" action="{% url 'bko_import_match' %}" enctype="multipart/form-data" style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:end">
+      {% csrf_token %}
+      <input type="hidden" name="anomes" value="{{ competencia.anomes }}">
+      <div>{{ form_import.arquivo }}</div>
+      <button class="btn btn-secondary" type="submit" {% if competencia.status == 'fechada' %}disabled{% endif %}>Importar</button>
+    </form>
+    <p class="help">CSV/Excel com <code>codigo_pdv</code> (ou nome) e <code>match_pct</code>.</p>
+  </div>
+</div>
+
+{% if medias.aderencia != None %}
+<p class="help">Média da carteira: aderência {{ medias.aderencia }}% · SPD {{ medias.spd|default:"—" }} · FPD {{ medias.fpd|default:"—" }}</p>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-h"><h2>Ranking PDVs BKO</h2></div>
+  <div class="panel-b" style="padding:0;overflow-x:auto">
+    <table class="table" style="width:100%;border-collapse:collapse;font-size:0.92rem">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:0.65rem 0.75rem">PDV</th>
+          <th style="padding:0.65rem 0.5rem">Aderência</th>
+          <th style="padding:0.65rem 0.5rem">Faixa</th>
+          <th style="padding:0.65rem 0.5rem">SPD/{{ pesos.spd }}</th>
+          <th style="padding:0.65rem 0.5rem">FPD/{{ pesos.fpd }}</th>
+          <th style="padding:0.65rem 0.5rem">Match/{{ pesos.match }}</th>
+          <th style="padding:0.65rem 0.5rem">Aprov./{{ pesos.aproveitamento }}</th>
+          <th style="padding:0.65rem 0.5rem">Churn/{{ pesos.churn }}</th>
+          <th style="padding:0.65rem 0.5rem"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in avaliacoes %}
+        <tr style="border-top:1px solid var(--line)">
+          <td style="padding:0.65rem 0.75rem">
+            <strong>{{ a.parceiro.nome }}</strong>
+            <div class="help">{{ a.parceiro.codigo_pdv }}</div>
+          </td>
+          <td style="padding:0.65rem 0.5rem;text-align:center"><strong>{{ a.aderencia_pct|floatformat:1 }}%</strong></td>
+          <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.get_faixa_display }}{% if not a.completo %} · incompleto{% endif %}</td>
+          <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_spd|floatformat:1 }} <span class="help">({{ a.spd_pct|default:"—"|floatformat:1 }}%)</span></td>
+          <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_fpd|floatformat:1 }} <span class="help">({{ a.fpd_pct|default:"—"|floatformat:1 }}%)</span></td>
+          <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_match|floatformat:1 }} <span class="help">({{ a.match_pct|default:"—"|floatformat:1 }}%)</span></td>
+          <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_aproveitamento|floatformat:1 }} <span class="help">({{ a.aproveitamento_pct|default:"—"|floatformat:1 }}%)</span></td>
+          <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_churn|floatformat:1 }} <span class="help">({{ a.churn_m3_vol_pct|default:"—"|floatformat:1 }}%)</span></td>
+          <td style="padding:0.65rem 0.5rem;text-align:right">
+            {% if competencia.status == 'aberta' %}
+            <a class="btn btn-secondary" href="{% url 'bko_avaliacao_editar' a.pk %}">Editar</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" style="padding:1rem" class="help">Nenhum PDV com flag BKO. Marque “Participa do Projeto BKO” no cadastro do parceiro e sincronize.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

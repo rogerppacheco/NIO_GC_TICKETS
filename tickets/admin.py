@@ -2,6 +2,8 @@ from django.contrib import admin
 
 from .models import (
     Anexo,
+    BkoAvaliacaoParceiro,
+    BkoCompetencia,
     BlocoVertical,
     CheckinRotaDiaria,
     Comunicado,
@@ -40,10 +42,29 @@ class ParceiroPracaInline(admin.TabularInline):
 
 @admin.register(Parceiro)
 class ParceiroAdmin(admin.ModelAdmin):
-    list_display = ("codigo_pdv", "nome", "razao_social", "especialista", "ativo")
-    list_filter = ("ativo",)
+    list_display = ("codigo_pdv", "nome", "razao_social", "especialista", "ativo", "bko_ativo")
+    list_filter = ("ativo", "bko_ativo")
     search_fields = ("codigo_pdv", "nome", "razao_social")
     inlines = [ContatoParceiroInline, ParceiroPracaInline]
+
+
+@admin.register(BkoCompetencia)
+class BkoCompetenciaAdmin(admin.ModelAdmin):
+    list_display = ("anomes", "status", "fechado_em", "fechado_por")
+    list_filter = ("status",)
+
+
+@admin.register(BkoAvaliacaoParceiro)
+class BkoAvaliacaoParceiroAdmin(admin.ModelAdmin):
+    list_display = (
+        "parceiro",
+        "competencia",
+        "aderencia_pct",
+        "faixa",
+        "completo",
+    )
+    list_filter = ("faixa", "completo", "competencia")
+    search_fields = ("parceiro__nome", "parceiro__codigo_pdv")
 
 
 @admin.register(ContatoParceiro)

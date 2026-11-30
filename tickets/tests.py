@@ -20,6 +20,8 @@ from .demanda_campos import (
 from .forms import LoginForm, MultipleFileField, ParceiroForm, TicketCreateForm, TicketTreatForm
 from .models import (
     Anexo,
+    BkoAvaliacaoParceiro,
+    BkoCompetencia,
     Mascara,
     Mensagem,
     Parceiro,
@@ -4275,4 +4277,162 @@ class ProblemaChamadoTITests(TestCase):
             ticket,
         )
         self.assertIn("PEDIDO COM BA OCO", texto)
+
+
+@override_settings(STORAGES=STORAGES_TESTE)
+class ProjetoBkoTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.spec = User.objects.create_user(
+            "spec_bko", "spec.bko@x.com", "x", is_staff=True, first_name="Bko"
+        )
+        PerfilStaff.objects.create(user=self.spec, papel=PerfilStaff.Papel.ESPECIALISTA)
+        self.pdv = Parceiro.objects.create(
+            codigo_pdv="BKO1", nome="PDV BKO", especialista=self.spec, bko_ativo=True
+        )
+        self.competencia = BkoCompetencia.objects.create(
+            anomes=202611,
+            canal_spd=8.0,
+            canal_fpd=10.0,
+            canal_match=85.0,
+            canal_aproveitamento=70.0,
+            canal_churn=5.0,
+        )
+
+    def test_motor_pontos_cheios_quando_melhor_que_canal(self):
+        from tickets.bko_service import aplicar_pontos
+
+        av = BkoAvaliacaoParceiro(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            spd_pct=5.0,
+            fpd_pct=8.0,
+            match_pct=90.0,
+            aproveitamento_pct=80.0,
+            churn_m3_vol_pct=3.0,
+        )
+        aplicar_pontos(av, self.competencia)
+        self.assertEqual(av.pts_spd, 35.0)
+        self.assertEqual(av.pts_fpd, 20.0)
+        self.assertEqual(av.pts_match, 20.0)
+        self.assertEqual(av.pts_aproveitamento, 15.0)
+        self.assertEqual(av.pts_churn, 10.0)
+        self.assertEqual(av.aderencia_pct, 100.0)
+        self.assertTrue(av.completo)
+        self.assertEqual(av.faixa, BkoAvaliacaoParceiro.Faixa.EXCELENTE)
+
+    def test_sync_puxa_fpd_spd_aproveitamento(self):
+        from gestao.models import HistoricoOSAB, LoteImportacao, RelatorioFPD
+        from tickets.bko_service import sincronizar_avaliacoes
+
+        lote = LoteImportacao.objects.create(tipo=LoteImportacao.Tipo.FPD, arquivo_nome="f.xlsx")
+        RelatorioFPD.objects.create(
+            lote=lote,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            indicador=RelatorioFPD.Indicador.SPD,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            percentual=6.5,
+            total_faturas=100,
+            total_abertas=7,
+        )
+        RelatorioFPD.objects.create(
+            lote=lote,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            indicador=RelatorioFPD.Indicador.FPD,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            percentual=9.0,
+            total_faturas=100,
+            total_abertas=9,
+        )
+        HistoricoOSAB.objects.create(
+            parceiro=self.pdv,
+            descricao_pdv=self.pdv.nome,
+            realizado_vl=100,
+            realizado_gross=75,
+        )
+        sincronizar_avaliacoes(self.competencia)
+        av = BkoAvaliacaoParceiro.objects.get(
+            competencia=self.competencia, parceiro=self.pdv
+        )
+        self.assertEqual(av.spd_pct, 6.5)
+        self.assertEqual(av.fpd_pct, 9.0)
+        self.assertEqual(av.aproveitamento_pct, 75.0)
+        self.assertEqual(av.origem_spd, BkoAvaliacaoParceiro.Origem.AUTO)
+
+    def test_match_manual_e_portal_equipe(self):
+        from tickets.bko_service import aplicar_pontos, sincronizar_avaliacoes
+
+        sincronizar_avaliacoes(self.competencia)
+        av = BkoAvaliacaoParceiro.objects.get(
+            competencia=self.competencia, parceiro=self.pdv
+        )
+        av.match_pct = 88.0
+        av.origem_match = BkoAvaliacaoParceiro.Origem.MANUAL
+        av.churn_m3_vol_pct = 4.0
+        av.origem_churn = BkoAvaliacaoParceiro.Origem.MANUAL
+        aplicar_pontos(av, self.competencia)
+        av.save()
+
+        self.client.force_login(self.spec)
+        r = self.client.get(reverse("bko_portal") + "?anomes=202611")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Projeto BKO")
+        self.assertContains(r, self.pdv.nome)
+
+    def test_pdv_ve_somente_proprio_scorecard(self):
+        from unittest.mock import patch
+
+        from tickets.models import ContaAcesso
+
+        User = get_user_model()
+        user_pdv = User.objects.create_user("pdv_bko", "pdv@x.com", "x")
+        ContaAcesso.objects.update_or_create(
+            user=user_pdv, defaults={"must_change_password": False}
+        )
+        self.pdv.usuario = user_pdv
+        self.pdv.save(update_fields=["usuario"])
+        BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            spd_pct=5,
+            fpd_pct=8,
+            match_pct=90,
+            aproveitamento_pct=80,
+            churn_m3_vol_pct=3,
+            aderencia_pct=100,
+            faixa=BkoAvaliacaoParceiro.Faixa.EXCELENTE,
+            completo=True,
+        )
+        self.competencia.status = BkoCompetencia.Status.FECHADA
+        self.competencia.save(update_fields=["status"])
+        self.client.force_login(user_pdv)
+        with patch("tickets.middleware.deve_confirmar_comunicado", return_value=False):
+            r = self.client.get(reverse("bko_portal"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Aderência")
+        self.assertContains(r, "100")
+        self.assertNotContains(r, "Ranking PDVs")
+
+    def test_import_match_serasa(self):
+        from tickets.bko_service import importar_match_serasa, sincronizar_avaliacoes
+
+        sincronizar_avaliacoes(self.competencia)
+        out = importar_match_serasa(
+            self.competencia,
+            [{"codigo_pdv": "BKO1", "match_pct": "91.5"}],
+        )
+        self.assertEqual(out["ok"], 1)
+        av = BkoAvaliacaoParceiro.objects.get(
+            competencia=self.competencia, parceiro=self.pdv
+        )
+        self.assertEqual(av.match_pct, 91.5)
+        self.assertEqual(av.origem_match, BkoAvaliacaoParceiro.Origem.MANUAL)
+
+    def test_portal_inicio_mostra_card_bko(self):
+        self.client.force_login(self.spec)
+        r = self.client.get(reverse("portal_inicio"))
+        self.assertContains(r, reverse("bko_portal"))
+        self.assertContains(r, "Projeto BKO")
 

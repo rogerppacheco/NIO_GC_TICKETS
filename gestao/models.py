@@ -369,6 +369,14 @@ class HistoricoChurn(models.Model):
     gross = models.IntegerField()
     churn = models.IntegerField()
     taxa_churn = models.FloatField()
+    churn_vol = models.IntegerField(
+        default=0,
+        help_text="Cancelamentos voluntários (TP_RETIRADA=VOL) na safra.",
+    )
+    taxa_churn_vol = models.FloatField(
+        default=0,
+        help_text="% VOL sobre o gross da safra (Churn M3 Vol / BKO).",
+    )
     remanescentes = models.IntegerField()
     bonus_m10 = models.FloatField()
     mensagem = models.TextField(blank=True)

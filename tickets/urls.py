@@ -6,6 +6,7 @@ from . import (
     repositorio_views,
     rota_views,
     tradehub_views,
+    bko_views,
     vertical_views,
     vertical_vtop_views,
     views,
@@ -155,6 +156,17 @@ urlpatterns = [
     ),
     path("abrir/rota/api/agendas/", rota_views.rota_api_agendas, name="rota_api_agendas"),
     path("abrir/rota/api/checkin/", rota_views.rota_api_checkin, name="rota_api_checkin"),
+    path("abrir/bko/", bko_views.bko_portal, name="bko_portal"),
+    path(
+        "abrir/bko/avaliacao/<int:pk>/",
+        bko_views.bko_avaliacao_editar,
+        name="bko_avaliacao_editar",
+    ),
+    path(
+        "abrir/bko/import-match/",
+        bko_views.bko_import_match,
+        name="bko_import_match",
+    ),
     path("abrir/vertical/", vertical_views.vertical_portal, name="vertical_portal"),
     path(
         "abrir/vertical/api/dashboard/",

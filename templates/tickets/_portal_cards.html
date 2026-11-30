@@ -33,6 +33,12 @@
     <p>Solicitações e acionamentos para condomínios.</p>
     <span class="consulta-tag">CDOI</span>
   </a>
+  <a class="consulta-card" href="{% url 'bko_portal' %}">
+    <span class="consulta-ico">📊</span>
+    <h2>Projeto BKO</h2>
+    <p>Indicadores de qualidade, pesos e % de aderência ao projeto.</p>
+    <span class="consulta-tag">SPD · FPD · Match · Aproveitamento · Churn</span>
+  </a>
   {% else %}
   <a class="consulta-card" href="{% if portal_parceiro and portal_contato %}{% url 'rota_portal' %}{% else %}{% url 'portal_contato' %}?next=rota{% endif %}">
     <span class="consulta-ico">🗺️</span>
@@ -45,6 +51,12 @@
     <h2>Projeto Vertical</h2>
     <p>Solicitações e acionamentos para condomínios.</p>
     <span class="consulta-tag">CDOI</span>
+  </a>
+  <a class="consulta-card" href="{% if portal_parceiro and portal_contato %}{% url 'bko_portal' %}{% else %}{% url 'portal_contato' %}?next=bko{% endif %}">
+    <span class="consulta-ico">📊</span>
+    <h2>Projeto BKO</h2>
+    <p>Seu scorecard de qualidade e % de aderência ao projeto.</p>
+    <span class="consulta-tag">Meus indicadores</span>
   </a>
   <a class="consulta-card" href="{% url 'abrir_demanda_form' %}">
     <span class="consulta-ico">🎫</span>

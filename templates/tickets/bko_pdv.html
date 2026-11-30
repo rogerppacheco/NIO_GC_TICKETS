@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Projeto BKO · {{ parceiro.nome }}{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>Projeto BKO</h1>
+    <p>Seu scorecard de qualidade{% if label_anomes %} · competência {{ label_anomes }}{% endif %}.</p>
+  </div>
+  <a class="btn btn-secondary" href="{% url 'portal_parceiro' %}">Voltar ao portal</a>
+</div>
+
+{% if not avaliacao %}
+<div class="panel">
+  <div class="panel-b">
+    <p class="help">Ainda não há avaliação BKO para o seu PDV nesta competência. Fale com o especialista NIO.</p>
+  </div>
+</div>
+{% else %}
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-b" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1rem">
+    <div>
+      <label>Aderência</label>
+      <div style="font-size:1.8rem;font-weight:700">{{ avaliacao.aderencia_pct|floatformat:1 }}%</div>
+    </div>
+    <div>
+      <label>Faixa</label>
+      <div style="font-size:1.2rem;font-weight:600">{{ avaliacao.get_faixa_display }}</div>
+      {% if not avaliacao.completo %}<div class="help">Apuração incompleta</div>{% endif %}
+    </div>
+    <div>
+      <label>Status do mês</label>
+      <div>{{ competencia.get_status_display }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-h"><h2>Indicadores e pesos</h2></div>
+  <div class="panel-b" style="padding:0">
+    <table class="table" style="width:100%;border-collapse:collapse">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:0.75rem 1rem">Indicador</th>
+          <th style="padding:0.75rem">Seu %</th>
+          <th style="padding:0.75rem">Canal Local</th>
+          <th style="padding:0.75rem">Pontos</th>
+          <th style="padding:0.75rem">Peso máx.</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-top:1px solid var(--line)">
+          <td style="padding:0.75rem 1rem">SPD</td>
+          <td style="text-align:center">{{ avaliacao.spd_pct|default:"—"|floatformat:1 }}{% if avaliacao.spd_pct != None %}%{% endif %}</td>
+          <td style="text-align:center">{{ competencia.canal_spd|default:"—"|floatformat:1 }}{% if competencia.canal_spd != None %}%{% endif %}</td>
+          <td style="text-align:center"><strong>{{ avaliacao.pts_spd|floatformat:1 }}</strong></td>
+          <td style="text-align:center">{{ pesos.spd }}</td>
+        </tr>
+        <tr style="border-top:1px solid var(--line)">
+          <td style="padding:0.75rem 1rem">FPD</td>
+          <td style="text-align:center">{{ avaliacao.fpd_pct|default:"—"|floatformat:1 }}{% if avaliacao.fpd_pct != None %}%{% endif %}</td>
+          <td style="text-align:center">{{ competencia.canal_fpd|default:"—"|floatformat:1 }}{% if competencia.canal_fpd != None %}%{% endif %}</td>
+          <td style="text-align:center"><strong>{{ avaliacao.pts_fpd|floatformat:1 }}</strong></td>
+          <td style="text-align:center">{{ pesos.fpd }}</td>
+        </tr>
+        <tr style="border-top:1px solid var(--line)">
+          <td style="padding:0.75rem 1rem">Match Serasa</td>
+          <td style="text-align:center">{{ avaliacao.match_pct|default:"—"|floatformat:1 }}{% if avaliacao.match_pct != None %}%{% endif %}</td>
+          <td style="text-align:center">{{ competencia.canal_match|default:"—"|floatformat:1 }}{% if competencia.canal_match != None %}%{% endif %}</td>
+          <td style="text-align:center"><strong>{{ avaliacao.pts_match|floatformat:1 }}</strong></td>
+          <td style="text-align:center">{{ pesos.match }}</td>
+        </tr>
+        <tr style="border-top:1px solid var(--line)">
+          <td style="padding:0.75rem 1rem">Aproveitamento</td>
+          <td style="text-align:center">{{ avaliacao.aproveitamento_pct|default:"—"|floatformat:1 }}{% if avaliacao.aproveitamento_pct != None %}%{% endif %}</td>
+          <td style="text-align:center">{{ competencia.canal_aproveitamento|default:"—"|floatformat:1 }}{% if competencia.canal_aproveitamento != None %}%{% endif %}</td>
+          <td style="text-align:center"><strong>{{ avaliacao.pts_aproveitamento|floatformat:1 }}</strong></td>
+          <td style="text-align:center">{{ pesos.aproveitamento }}</td>
+        </tr>
+        <tr style="border-top:1px solid var(--line)">
+          <td style="padding:0.75rem 1rem">Churn M3 Vol</td>
+          <td style="text-align:center">{{ avaliacao.churn_m3_vol_pct|default:"—"|floatformat:1 }}{% if avaliacao.churn_m3_vol_pct != None %}%{% endif %}</td>
+          <td style="text-align:center">{{ competencia.canal_churn|default:"—"|floatformat:1 }}{% if competencia.canal_churn != None %}%{% endif %}</td>
+          <td style="text-align:center"><strong>{{ avaliacao.pts_churn|floatformat:1 }}</strong></td>
+          <td style="text-align:center">{{ pesos.churn }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

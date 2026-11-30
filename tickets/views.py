@@ -714,6 +714,7 @@ def ticket_criar(request: HttpRequest) -> HttpResponse:
 _DESTINO_APOS_CONTATO = {
     "rota": "rota_portal",
     "vertical": "vertical_portal",
+    "bko": "bko_portal",
     "formulario": "abrir_demanda_form",
     "demanda": "abrir_demanda_form",
     "minhas": "minhas_demandas",
@@ -725,6 +726,7 @@ _URL_PARA_NEXT = {
     "minhas_demandas": "minhas",
     "rota_portal": "rota",
     "vertical_portal": "vertical",
+    "bko_portal": "bko",
     "consulta_busca": "consulta",
 }
 

@@ -101,11 +101,14 @@ def processar_churn(arquivo, nome_arquivo: str) -> dict:
             mensagem += f"   - Instalados (Gross): *{gross}*\n"
             mensagem += f"   - Cancelados (Churn): *{churn}*\n"
             mensagem += f"   - Taxa: *{taxa:.2f}%*\n"
+            qtd_vol = 0
+            taxa_vol = 0.0
             if col_tp and not df_safra.empty:
                 qtd_vol = int(
                     df_safra[col_tp].fillna("").astype(str).str.strip().str.upper().eq("VOL").sum()
                 )
-                mensagem += f"   - VOL: *{qtd_vol}* ({(qtd_vol / gross * 100) if gross else 0:.2f}% do gross)\n"
+                taxa_vol = _to_float((qtd_vol / gross * 100) if gross else 0)
+                mensagem += f"   - VOL: *{qtd_vol}* ({taxa_vol:.2f}% do gross)\n"
             if col_mei and not df_safra.empty:
                 mei_mask = df_safra[col_mei].apply(_to_bool_mei)
                 qtd_mei = int(mei_mask.sum())
@@ -141,6 +144,8 @@ def processar_churn(arquivo, nome_arquivo: str) -> dict:
                     gross=gross,
                     churn=churn,
                     taxa_churn=taxa,
+                    churn_vol=qtd_vol,
+                    taxa_churn_vol=taxa_vol,
                     remanescentes=rem,
                     bonus_m10=bonus,
                     mensagem="",

@@ -70,6 +70,12 @@ class Parceiro(models.Model):
         blank=True,
         help_text="Um ou mais e-mails, separados por vírgula ou quebra de linha.",
     )
+    bko_ativo = models.BooleanField(
+        "Participa do Projeto BKO",
+        default=False,
+        db_index=True,
+        help_text="Inclui o PDV no ranking e na apuração mensal do Projeto BKO.",
+    )
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 
@@ -1579,6 +1585,140 @@ class ConviteReuniao(models.Model):
 
     def __str__(self) -> str:
         return f"{self.assunto} · {self.get_status_display()}"
+
+
+class BkoCompetencia(models.Model):
+    """Competência mensal do Projeto BKO (Canal Local + status de apuração)."""
+
+    class Status(models.TextChoices):
+        ABERTA = "aberta", "Aberta"
+        FECHADA = "fechada", "Fechada"
+
+    anomes = models.IntegerField(
+        unique=True,
+        help_text="Competência AAAAMM.",
+        db_index=True,
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.ABERTA,
+        db_index=True,
+    )
+    canal_spd = models.FloatField("Canal Local · SPD %", null=True, blank=True)
+    canal_fpd = models.FloatField("Canal Local · FPD %", null=True, blank=True)
+    canal_match = models.FloatField("Canal Local · Match Serasa %", null=True, blank=True)
+    canal_aproveitamento = models.FloatField(
+        "Canal Local · Aproveitamento %", null=True, blank=True
+    )
+    canal_churn = models.FloatField("Canal Local · Churn M3 Vol %", null=True, blank=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+    fechado_em = models.DateTimeField(null=True, blank=True)
+    fechado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="bko_competencias_fechadas",
+    )
+
+    class Meta:
+        ordering = ["-anomes"]
+        verbose_name = "Competência BKO"
+        verbose_name_plural = "Competências BKO"
+
+    def __str__(self) -> str:
+        return f"BKO {self.anomes} ({self.get_status_display()})"
+
+    @property
+    def label(self) -> str:
+        a = int(self.anomes or 0)
+        return f"{a % 100:02d}/{a // 100}" if a >= 100001 else str(self.anomes)
+
+
+class BkoAvaliacaoParceiro(models.Model):
+    """Snapshot mensal de indicadores e pontos BKO por PDV."""
+
+    class Faixa(models.TextChoices):
+        EXCELENTE = "excelente", "Excelente"
+        ADEQUADO = "adequado", "Adequado"
+        ATENCAO = "atencao", "Atenção"
+        CRITICO = "critico", "Crítico"
+        GRAVE = "grave", "Grave"
+        PENDENTE = "pendente", "Pendente"
+
+    class Origem(models.TextChoices):
+        AUTO = "auto", "Automático"
+        MANUAL = "manual", "Manual"
+        VAZIO = "vazio", "Não informado"
+
+    competencia = models.ForeignKey(
+        BkoCompetencia,
+        on_delete=models.CASCADE,
+        related_name="avaliacoes",
+    )
+    parceiro = models.ForeignKey(
+        Parceiro,
+        on_delete=models.CASCADE,
+        related_name="avaliacoes_bko",
+    )
+    spd_pct = models.FloatField(null=True, blank=True)
+    fpd_pct = models.FloatField(null=True, blank=True)
+    match_pct = models.FloatField(null=True, blank=True)
+    aproveitamento_pct = models.FloatField(null=True, blank=True)
+    churn_m3_vol_pct = models.FloatField(null=True, blank=True)
+    pts_spd = models.FloatField(default=0)
+    pts_fpd = models.FloatField(default=0)
+    pts_match = models.FloatField(default=0)
+    pts_aproveitamento = models.FloatField(default=0)
+    pts_churn = models.FloatField(default=0)
+    aderencia_pct = models.FloatField(default=0, db_index=True)
+    faixa = models.CharField(
+        max_length=16,
+        choices=Faixa.choices,
+        default=Faixa.PENDENTE,
+        db_index=True,
+    )
+    completo = models.BooleanField(default=False)
+    origem_spd = models.CharField(
+        max_length=10, choices=Origem.choices, default=Origem.VAZIO
+    )
+    origem_fpd = models.CharField(
+        max_length=10, choices=Origem.choices, default=Origem.VAZIO
+    )
+    origem_match = models.CharField(
+        max_length=10, choices=Origem.choices, default=Origem.VAZIO
+    )
+    origem_aproveitamento = models.CharField(
+        max_length=10, choices=Origem.choices, default=Origem.VAZIO
+    )
+    origem_churn = models.CharField(
+        max_length=10, choices=Origem.choices, default=Origem.VAZIO
+    )
+    observacao = models.TextField(blank=True)
+    ajustado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="bko_avaliacoes_ajustadas",
+    )
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-aderencia_pct", "parceiro__nome"]
+        verbose_name = "Avaliação BKO"
+        verbose_name_plural = "Avaliações BKO"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["competencia", "parceiro"],
+                name="uniq_bko_avaliacao_competencia_parceiro",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.parceiro} · {self.competencia.anomes} · {self.aderencia_pct:.1f}%"
 
 
 from tickets.consultas.vtal_models import (  # noqa: E402, F401
