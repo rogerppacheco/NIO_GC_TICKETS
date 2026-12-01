@@ -43,6 +43,7 @@ from .bko_service import (
     recalcular_todas,
     sincronizar_avaliacoes,
     enviar_whatsapp_bko,
+    montar_mensagem_ranking_carteira,
     montar_mensagem_whatsapp_bko,
     situacao_bko,
     situacao_bko_label,
@@ -118,6 +119,7 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             "reabrir",
             "abrir_competencia",
             "enviar_whatsapp",
+            "enviar_ranking_grupo",
         }:
             messages.error(request, "Competência fechada. Reabra para editar.")
             return redirect(f"{request.path}?anomes={competencia.anomes}")
@@ -257,6 +259,50 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
                 f"{request.path}?anomes={competencia.anomes}"
                 f"&situacao={situacao_redir}&escopo={escopo_redir}"
             )
+        elif action == "enviar_ranking_grupo":
+            from gestao.messaging.envio import enviar_mensagem_livre
+
+            situacao_redir = request.POST.get("situacao") or SITUACAO_PARTICIPA
+            if situacao_redir not in _FILTROS_SITUACAO:
+                situacao_redir = SITUACAO_PARTICIPA
+            escopo_redir = _escopo_bko(request, request.user)
+            jid = (request.POST.get("grupo_jid") or "").strip()
+            visiveis_ids = set(
+                _parceiros_bko_visiveis(
+                    request.user, escopo=escopo_redir
+                ).values_list("pk", flat=True)
+            )
+            ranking_avs = list(
+                competencia.avaliacoes.select_related("parceiro")
+                .filter(parceiro_id__in=visiveis_ids)
+                .order_by("-aderencia_pct", "parceiro__nome")
+            )
+            titulo = "sua carteira" if escopo_redir == "meus" else "visão ampla"
+            msg = montar_mensagem_ranking_carteira(
+                ranking_avs, competencia, titulo_carteira=titulo
+            )
+            resumo = enviar_mensagem_livre(
+                request.user, jid=jid, mensagem=msg
+            )
+            if resumo.enviados:
+                messages.success(
+                    request,
+                    f"Ranking BKO enviado: {'; '.join(resumo.detalhes[:3])}",
+                )
+            elif resumo.erros:
+                messages.error(
+                    request,
+                    f"Falha ao enviar ranking: {'; '.join(resumo.detalhes[:3])}",
+                )
+            else:
+                messages.warning(
+                    request,
+                    f"Nada enviado: {'; '.join(resumo.detalhes[:3]) or 'sem destino.'}",
+                )
+            return redirect(
+                f"{request.path}?anomes={competencia.anomes}"
+                f"&situacao={situacao_redir}&escopo={escopo_redir}"
+            )
         return redirect(f"{request.path}?anomes={competencia.anomes}")
 
     situacao_filtro = (request.GET.get("situacao") or SITUACAO_PARTICIPA).strip()
@@ -298,6 +344,14 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
     else:
         avaliacoes = todas
 
+    titulo_carteira = "sua carteira" if so_meus else "visão ampla"
+    mensagem_ranking = montar_mensagem_ranking_carteira(
+        todas, competencia, titulo_carteira=titulo_carteira
+    )
+    from gestao.messaging.envio import preparar_mensagem_livre
+
+    painel_wpp = preparar_mensagem_livre(request.user)
+
     competencias = BkoCompetencia.objects.order_by("-anomes")[:18]
     return render(
         request,
@@ -318,6 +372,9 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             "so_meus": so_meus,
             "escopo": escopo,
             "pode_escopo_ampla": _pode_escopo_ampla_bko(request.user),
+            "mensagem_ranking": mensagem_ranking,
+            "grupos_whatsapp": painel_wpp.get("grupos") or [],
+            "sessao_whatsapp": painel_wpp.get("sessao") or {},
         },
     )
 

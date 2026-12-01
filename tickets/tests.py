@@ -4343,6 +4343,8 @@ class ProjetoBkoTests(TestCase):
         self.assertEqual(av.aderencia_pct, 0.0)
 
     def test_mensagem_whatsapp_bko_contem_canal_pdv_e_situacao(self):
+        from unittest.mock import patch
+
         from tickets.bko_service import aplicar_pontos, montar_mensagem_whatsapp_bko
         from tickets.models import ContatoParceiro
 
@@ -4365,19 +4367,39 @@ class ProjetoBkoTests(TestCase):
         av.save()
         msg = montar_mensagem_whatsapp_bko(av, self.competencia)
         self.assertIn("Canal Local", msg)
-        self.assertIn("Indicadores do PDV", msg)
+        self.assertIn("Seus indicadores", msg)
         self.assertIn(self.pdv.nome, msg)
         self.assertIn("Participa", msg)
         self.assertIn("SPD", msg)
+        self.assertIn("🏆", msg)
 
         self.client.force_login(self.spec)
-        r = self.client.get(reverse("bko_portal") + "?anomes=202611&situacao=participa")
+        with patch(
+            "gestao.messaging.envio.preparar_mensagem_livre",
+            return_value={"sessao": {"connected": False, "erro": ""}, "grupos": [], "individuais": []},
+        ):
+            r = self.client.get(reverse("bko_portal") + "?anomes=202611&situacao=participa")
         self.assertContains(r, "WhatsApp")
         self.assertContains(r, "Ver msg")
         self.assertContains(r, "Copiar")
         self.assertContains(r, 'name="action" value="enviar_whatsapp"')
-        self.assertContains(r, "Canal Local")
+        self.assertContains(r, "Ranking da carteira")
         self.assertContains(r, f'id="bko-msg-{av.pk}"')
+
+    def test_mensagem_ranking_carteira(self):
+        from tickets.bko_service import montar_mensagem_ranking_carteira
+
+        av = BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            aderencia_pct=75,
+            faixa=BkoAvaliacaoParceiro.Faixa.ATENCAO,
+            completo=True,
+        )
+        msg = montar_mensagem_ranking_carteira([av], self.competencia)
+        self.assertIn("Ranking BKO", msg)
+        self.assertIn(self.pdv.nome, msg)
+        self.assertIn("Canal Local", msg)
 
     def test_enviar_whatsapp_bko_via_evolution(self):
         from unittest.mock import patch

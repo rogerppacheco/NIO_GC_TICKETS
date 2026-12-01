@@ -118,6 +118,12 @@ def telefone_whatsapp_parceiro(parceiro: Parceiro) -> str:
     return jid
 
 
+def _emoji_vs_canal(pts: float | None, peso: float) -> str:
+    if pts is None:
+        return "⬜"
+    return "✅" if float(pts) >= float(peso) else "❌"
+
+
 def montar_mensagem_whatsapp_bko(
     avaliacao: BkoAvaliacaoParceiro,
     competencia: BkoCompetencia,
@@ -131,16 +137,78 @@ def montar_mensagem_whatsapp_bko(
     faixa_label = dict(BkoAvaliacaoParceiro.Faixa.choices).get(
         avaliacao.faixa, avaliacao.faixa
     )
-    incompleto = "" if avaliacao.completo else " (apuração incompleta)"
+    incompleto = "" if avaliacao.completo else " · apuração incompleta"
+
+    emoji_sit = {
+        SITUACAO_PARTICIPA: "🟢",
+        SITUACAO_ENTRAR: "🟦",
+        SITUACAO_SAIR: "🔴",
+        SITUACAO_FORA: "⚪",
+    }.get(sit, "⚪")
 
     linhas = [
-        f"*Projeto BKO · {label_anomes(competencia.anomes)}*",
+        f"🏆 *Projeto BKO · {label_anomes(competencia.anomes)}*",
         "",
-        f"*PDV:* {parceiro.nome} ({parceiro.codigo_pdv})",
-        f"*Situação:* {sit_label}",
-        f"*Faixa:* {faixa_label} · Aderência {_fmt_pct(avaliacao.aderencia_pct)}{incompleto}",
+        f"📍 *PDV:* {parceiro.nome} (`{parceiro.codigo_pdv}`)",
+        f"{emoji_sit} *Situação:* {sit_label}",
+        f"🎖 *Faixa:* {faixa_label} · Aderência *{_fmt_pct(avaliacao.aderencia_pct)}*{incompleto}",
         "",
-        "*Canal Local*",
+        "🎯 *Canal Local (régua)*",
+        (
+            f"• SPD {_fmt_pct(competencia.canal_spd)}  ·  "
+            f"FPD {_fmt_pct(competencia.canal_fpd)}  ·  "
+            f"Match {_fmt_pct(competencia.canal_match)}"
+        ),
+        (
+            f"• Aprov. {_fmt_pct(competencia.canal_aproveitamento)}  ·  "
+            f"Churn {_fmt_pct(competencia.canal_churn)}"
+        ),
+        "",
+        "📊 *Seus indicadores × Canal*",
+        (
+            f"{_emoji_vs_canal(avaliacao.pts_spd, PESOS['spd'])} "
+            f"*SPD* {_fmt_pct(avaliacao.spd_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_spd)}/{_fmt_pts(PESOS['spd'])}"
+        ),
+        (
+            f"{_emoji_vs_canal(avaliacao.pts_fpd, PESOS['fpd'])} "
+            f"*FPD* {_fmt_pct(avaliacao.fpd_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_fpd)}/{_fmt_pts(PESOS['fpd'])}"
+        ),
+        (
+            f"{_emoji_vs_canal(avaliacao.pts_match, PESOS['match'])} "
+            f"*Match* {_fmt_pct(avaliacao.match_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_match)}/{_fmt_pts(PESOS['match'])}"
+        ),
+        (
+            f"{_emoji_vs_canal(avaliacao.pts_aproveitamento, PESOS['aproveitamento'])} "
+            f"*Aprov.* {_fmt_pct(avaliacao.aproveitamento_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_aproveitamento)}/{_fmt_pts(PESOS['aproveitamento'])}"
+        ),
+        (
+            f"{_emoji_vs_canal(avaliacao.pts_churn, PESOS['churn'])} "
+            f"*Churn* {_fmt_pct(avaliacao.churn_m3_vol_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_churn)}/{_fmt_pts(PESOS['churn'])}"
+        ),
+        "",
+        "✅ peso cheio só se *melhor* que o Canal Local · senão zera",
+    ]
+    return "\n".join(linhas)
+
+
+def montar_mensagem_ranking_carteira(
+    avaliacoes: list[BkoAvaliacaoParceiro],
+    competencia: BkoCompetencia,
+    *,
+    titulo_carteira: str = "sua carteira",
+) -> str:
+    """Ranking WhatsApp da carteira (ordenado por aderência)."""
+    medalhas = ("🥇", "🥈", "🥉")
+    linhas = [
+        f"🏆 *Ranking BKO · {label_anomes(competencia.anomes)}*",
+        f"📁 {titulo_carteira}",
+        "",
+        "🎯 *Canal Local*",
         (
             f"SPD {_fmt_pct(competencia.canal_spd)} · "
             f"FPD {_fmt_pct(competencia.canal_fpd)} · "
@@ -149,30 +217,25 @@ def montar_mensagem_whatsapp_bko(
             f"Churn {_fmt_pct(competencia.canal_churn)}"
         ),
         "",
-        "*Indicadores do PDV*",
-        (
-            f"SPD {_fmt_pct(avaliacao.spd_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_spd)}/{_fmt_pts(PESOS['spd'])} pts"
-        ),
-        (
-            f"FPD {_fmt_pct(avaliacao.fpd_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_fpd)}/{_fmt_pts(PESOS['fpd'])} pts"
-        ),
-        (
-            f"Match {_fmt_pct(avaliacao.match_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_match)}/{_fmt_pts(PESOS['match'])} pts"
-        ),
-        (
-            f"Aprov. {_fmt_pct(avaliacao.aproveitamento_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_aproveitamento)}/{_fmt_pts(PESOS['aproveitamento'])} pts"
-        ),
-        (
-            f"Churn {_fmt_pct(avaliacao.churn_m3_vol_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_churn)}/{_fmt_pts(PESOS['churn'])} pts"
-        ),
-        "",
-        "_Peso cheio só se melhor que o Canal Local; caso contrário, 0._",
+        f"📋 *PDVs ({len(avaliacoes)})*",
     ]
+    if not avaliacoes:
+        linhas.append("_Nenhum PDV neste recorte._")
+        return "\n".join(linhas)
+
+    ordenadas = sorted(
+        avaliacoes,
+        key=lambda a: (-float(a.aderencia_pct or 0), (a.parceiro.nome or "").casefold()),
+    )
+    for i, av in enumerate(ordenadas, start=1):
+        sit = situacao_bko(bool(av.parceiro.bko_ativo), av.faixa)
+        faixa_label = dict(BkoAvaliacaoParceiro.Faixa.choices).get(av.faixa, av.faixa)
+        prefixo = medalhas[i - 1] if i <= 3 else f"{i}."
+        linhas.append(
+            f"{prefixo} *{av.parceiro.nome}* (`{av.parceiro.codigo_pdv}`) — "
+            f"*{_fmt_pct(av.aderencia_pct)}* · {faixa_label} · {situacao_bko_label(sit)}"
+        )
+    linhas.extend(["", "_Aderência = soma dos pesos (cheio só se melhor que o Canal)._"])
     return "\n".join(linhas)
 
 

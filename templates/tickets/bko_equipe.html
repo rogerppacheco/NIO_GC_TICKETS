@@ -165,10 +165,10 @@
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_aproveitamento|floatformat:1 }} <span class="help">({{ a.aproveitamento_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_churn|floatformat:1 }} <span class="help">({{ a.churn_m3_vol_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:right;white-space:nowrap">
-            <textarea id="bko-msg-{{ a.pk }}" hidden>{{ a.mensagem_whatsapp }}</textarea>
+            <textarea id="bko-msg-{{ a.pk }}" class="bko-msg-src" hidden>{{ a.mensagem_whatsapp }}</textarea>
             <button class="btn btn-secondary" type="button"
                     data-bko-ver-msg="bko-msg-{{ a.pk }}"
-                    data-bko-ver-titulo="{{ a.parceiro.nome }}">Ver msg</button>
+                    data-bko-ver-titulo="{{ a.parceiro.nome|escape }}">Ver msg</button>
             <button class="btn btn-secondary" type="button" data-copy-target="bko-msg-{{ a.pk }}">Copiar</button>
             <form method="post" style="display:inline">
               {% csrf_token %}
@@ -224,6 +224,47 @@
   </div>
 </div>
 
+<div class="panel" style="margin-top:1rem">
+  <div class="panel-h"><h2>Ranking da carteira · WhatsApp</h2></div>
+  <div class="panel-b" style="display:grid;gap:0.85rem">
+    <p class="help" style="margin:0">
+      Mensagem com todos os PDVs do escopo atual ({% if so_meus %}Meus{% else %}Visão ampla{% endif %}),
+      ordenados por aderência. Envie para um grupo já aberto no WhatsApp logado.
+    </p>
+    <textarea id="bko-msg-ranking" class="bko-msg-src" hidden>{{ mensagem_ranking }}</textarea>
+    <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
+      <button class="btn btn-secondary" type="button"
+              data-bko-ver-msg="bko-msg-ranking"
+              data-bko-ver-titulo="Ranking da carteira">Ver msg</button>
+      <button class="btn btn-secondary" type="button" data-copy-target="bko-msg-ranking">Copiar</button>
+    </div>
+    {% if grupos_whatsapp %}
+    <form method="post" style="display:grid;gap:0.5rem;max-width:36rem">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="enviar_ranking_grupo">
+      <input type="hidden" name="situacao" value="{{ situacao_filtro }}">
+      <input type="hidden" name="escopo" value="{{ escopo }}">
+      <label for="bko-busca-grupo">Buscar grupo</label>
+      <input id="bko-busca-grupo" type="search" placeholder="Nome do grupo" autocomplete="off">
+      <label for="bko-grupo-jid">Grupo</label>
+      <select id="bko-grupo-jid" name="grupo_jid" size="8" required style="width:100%">
+        {% for g in grupos_whatsapp %}
+          <option value="{{ g.jid }}">{{ g.nome }}</option>
+        {% endfor %}
+      </select>
+      <p class="help" style="margin:0">{{ grupos_whatsapp|length }} grupo(s) abertos neste WhatsApp.</p>
+      <button class="btn btn-primary" type="submit">Enviar ranking ao grupo</button>
+    </form>
+    {% else %}
+      <p class="help">
+        {% if sessao_whatsapp.erro %}{{ sessao_whatsapp.erro }}
+        {% else %}Nenhum grupo aberto neste WhatsApp. Conecte o chip e abra o grupo no celular antes de enviar.
+        {% endif %}
+      </p>
+    {% endif %}
+  </div>
+</div>
+
 <div id="bko-msg-overlay" class="modal-overlay" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="bko-msg-titulo" style="width:min(560px,100%)">
     <div class="modal-h">
@@ -251,36 +292,52 @@
   if (!overlay || !preview) return;
 
   function fechar() {
-    overlay.hidden = true;
+    overlay.setAttribute("hidden", "");
     document.body.classList.remove("modal-open");
   }
   function abrir(texto, nome) {
     preview.value = texto || "";
     if (titulo) titulo.textContent = nome ? ("Mensagem BKO · " + nome) : "Mensagem BKO";
-    overlay.hidden = false;
+    overlay.removeAttribute("hidden");
     document.body.classList.add("modal-open");
     preview.focus();
     preview.select();
+  }
+  function lerMsg(id) {
+    const el = document.getElementById(id);
+    if (!el) return "";
+    return (el.value != null && el.value !== "") ? el.value : (el.textContent || "");
   }
 
   document.addEventListener("click", function (ev) {
     const btn = ev.target.closest("[data-bko-ver-msg]");
     if (btn) {
-      const el = document.getElementById(btn.getAttribute("data-bko-ver-msg"));
-      abrir(el ? el.value : "", btn.getAttribute("data-bko-ver-titulo") || "");
+      ev.preventDefault();
+      abrir(lerMsg(btn.getAttribute("data-bko-ver-msg")), btn.getAttribute("data-bko-ver-titulo") || "");
       return;
     }
-    if (ev.target === overlay || ev.target.id === "bko-msg-fechar" || ev.target.id === "bko-msg-fechar-2") {
+    if (ev.target.closest("#bko-msg-fechar") || ev.target.closest("#bko-msg-fechar-2") || ev.target === overlay) {
       fechar();
     }
   });
   document.addEventListener("keydown", function (ev) {
-    if (ev.key === "Escape" && !overlay.hidden) fechar();
+    if (ev.key === "Escape" && !overlay.hasAttribute("hidden")) fechar();
   });
   if (btnCopiar) {
     btnCopiar.addEventListener("click", function () {
       if (window.copyText) window.copyText(preview.value, btnCopiar);
       else navigator.clipboard.writeText(preview.value);
+    });
+  }
+
+  const busca = document.getElementById("bko-busca-grupo");
+  const lista = document.getElementById("bko-grupo-jid");
+  if (busca && lista) {
+    busca.addEventListener("input", function () {
+      const termo = busca.value.trim().toLowerCase();
+      Array.prototype.forEach.call(lista.options, function (opt) {
+        opt.hidden = termo !== "" && opt.textContent.toLowerCase().indexOf(termo) === -1;
+      });
     });
   }
 })();
