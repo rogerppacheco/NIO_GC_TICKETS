@@ -165,6 +165,7 @@
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_aproveitamento|floatformat:1 }} <span class="help">({{ a.aproveitamento_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_churn|floatformat:1 }} <span class="help">({{ a.churn_m3_vol_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:right;white-space:nowrap">
+            <a class="btn btn-secondary" href="{{ a.whatsapp_url }}" target="_blank" rel="noopener">WhatsApp</a>
             {% if competencia.status == 'aberta' %}
             <a class="btn btn-secondary" href="{% url 'bko_avaliacao_editar' a.pk %}">Editar</a>
             {% if a.parceiro.bko_ativo %}

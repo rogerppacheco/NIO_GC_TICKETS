@@ -4,14 +4,16 @@ from __future__ import annotations
 import logging
 from datetime import date
 from typing import Any
+from urllib.parse import quote
 
 from django.db import transaction
 from django.db.models import Avg
 from django.utils import timezone
 
+from gestao.destinatarios_especialista import jid_individual
 from gestao.models import HistoricoChurn, HistoricoOSAB, RelatorioFPD
 
-from .models import BkoAvaliacaoParceiro, BkoCompetencia, Parceiro
+from .models import BkoAvaliacaoParceiro, BkoCompetencia, ContatoParceiro, Parceiro
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,112 @@ def situacao_bko(participa: bool, faixa: str) -> str:
 
 def situacao_bko_label(codigo: str) -> str:
     return SITUACAO_LABELS.get(codigo, SITUACAO_LABELS[SITUACAO_FORA])
+
+
+def _fmt_pct(valor: float | None) -> str:
+    if valor is None:
+        return "—"
+    return f"{float(valor):.1f}".replace(".", ",") + "%"
+
+
+def _fmt_pts(valor: float | None) -> str:
+    if valor is None:
+        return "—"
+    return f"{float(valor):.1f}".replace(".", ",")
+
+
+def telefone_whatsapp_parceiro(parceiro: Parceiro) -> str:
+    """Melhor telefone do PDV para wa.me (empresário → backoffice → telefone do cadastro)."""
+    # Usa prefetch de parceiro.contatos quando disponível.
+    contatos = [
+        c
+        for c in parceiro.contatos.all()
+        if c.ativo and (c.telefone or "").strip()
+    ]
+    contatos.sort(key=lambda c: (c.nome or "").casefold())
+    preferidos = [c for c in contatos if c.eh_empresario()]
+    outros = [c for c in contatos if not c.eh_empresario()]
+    for c in preferidos + outros:
+        jid = jid_individual(c.telefone)
+        if len(jid) >= 12:
+            return jid
+    jid = jid_individual(getattr(parceiro, "telefone", "") or "")
+    return jid if len(jid) >= 12 else ""
+
+
+def montar_mensagem_whatsapp_bko(
+    avaliacao: BkoAvaliacaoParceiro,
+    competencia: BkoCompetencia,
+    *,
+    situacao: str | None = None,
+) -> str:
+    """Texto pronto para WhatsApp: Canal Local, números do PDV e qualificação."""
+    parceiro = avaliacao.parceiro
+    sit = situacao or situacao_bko(bool(parceiro.bko_ativo), avaliacao.faixa)
+    sit_label = situacao_bko_label(sit)
+    faixa_label = dict(BkoAvaliacaoParceiro.Faixa.choices).get(
+        avaliacao.faixa, avaliacao.faixa
+    )
+    incompleto = "" if avaliacao.completo else " (apuração incompleta)"
+
+    linhas = [
+        f"*Projeto BKO · {label_anomes(competencia.anomes)}*",
+        "",
+        f"*PDV:* {parceiro.nome} ({parceiro.codigo_pdv})",
+        f"*Situação:* {sit_label}",
+        f"*Faixa:* {faixa_label} · Aderência {_fmt_pct(avaliacao.aderencia_pct)}{incompleto}",
+        "",
+        "*Canal Local*",
+        (
+            f"SPD {_fmt_pct(competencia.canal_spd)} · "
+            f"FPD {_fmt_pct(competencia.canal_fpd)} · "
+            f"Match {_fmt_pct(competencia.canal_match)} · "
+            f"Aprov. {_fmt_pct(competencia.canal_aproveitamento)} · "
+            f"Churn {_fmt_pct(competencia.canal_churn)}"
+        ),
+        "",
+        "*Indicadores do PDV*",
+        (
+            f"SPD {_fmt_pct(avaliacao.spd_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_spd)}/{_fmt_pts(PESOS['spd'])} pts"
+        ),
+        (
+            f"FPD {_fmt_pct(avaliacao.fpd_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_fpd)}/{_fmt_pts(PESOS['fpd'])} pts"
+        ),
+        (
+            f"Match {_fmt_pct(avaliacao.match_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_match)}/{_fmt_pts(PESOS['match'])} pts"
+        ),
+        (
+            f"Aprov. {_fmt_pct(avaliacao.aproveitamento_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_aproveitamento)}/{_fmt_pts(PESOS['aproveitamento'])} pts"
+        ),
+        (
+            f"Churn {_fmt_pct(avaliacao.churn_m3_vol_pct)} → "
+            f"{_fmt_pts(avaliacao.pts_churn)}/{_fmt_pts(PESOS['churn'])} pts"
+        ),
+        "",
+        "_Peso cheio só se melhor que o Canal Local; caso contrário, 0._",
+    ]
+    return "\n".join(linhas)
+
+
+def url_whatsapp_bko(
+    avaliacao: BkoAvaliacaoParceiro,
+    competencia: BkoCompetencia,
+    *,
+    situacao: str | None = None,
+    telefone: str | None = None,
+) -> str:
+    """Link wa.me com texto preenchido. Sem telefone, abre o WhatsApp para escolher o contato."""
+    texto = montar_mensagem_whatsapp_bko(
+        avaliacao, competencia, situacao=situacao
+    )
+    jid = (telefone or "").strip() or telefone_whatsapp_parceiro(avaliacao.parceiro)
+    if jid:
+        return f"https://wa.me/{jid}?text={quote(texto)}"
+    return f"https://wa.me/?text={quote(texto)}"
 
 
 def anomes_atual(hoje: date | None = None) -> int:

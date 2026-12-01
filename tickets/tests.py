@@ -4342,6 +4342,45 @@ class ProjetoBkoTests(TestCase):
         self.assertEqual(av.pts_churn, 0.0)
         self.assertEqual(av.aderencia_pct, 0.0)
 
+    def test_mensagem_whatsapp_bko_contem_canal_pdv_e_situacao(self):
+        from tickets.bko_service import (
+            aplicar_pontos,
+            montar_mensagem_whatsapp_bko,
+            url_whatsapp_bko,
+        )
+        from tickets.models import ContatoParceiro
+
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Empresário Teste",
+            telefone="31999990000",
+            cargo=ContatoParceiro.Cargo.EMPRESARIO,
+        )
+        av = BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            spd_pct=5.0,
+            fpd_pct=8.0,
+            match_pct=90.0,
+            aproveitamento_pct=80.0,
+            churn_m3_vol_pct=3.0,
+        )
+        aplicar_pontos(av, self.competencia)
+        av.save()
+        msg = montar_mensagem_whatsapp_bko(av, self.competencia)
+        self.assertIn("Canal Local", msg)
+        self.assertIn("Indicadores do PDV", msg)
+        self.assertIn(self.pdv.nome, msg)
+        self.assertIn("Participa", msg)
+        self.assertIn("SPD", msg)
+        url = url_whatsapp_bko(av, self.competencia)
+        self.assertTrue(url.startswith("https://wa.me/5531999990000?text="))
+
+        self.client.force_login(self.spec)
+        r = self.client.get(reverse("bko_portal") + "?anomes=202611&situacao=participa")
+        self.assertContains(r, "WhatsApp")
+        self.assertContains(r, "wa.me/")
+
     def test_sync_puxa_fpd_spd_aproveitamento(self):
         from gestao.models import HistoricoOSAB, LoteImportacao, RelatorioFPD
         from tickets.bko_service import sincronizar_avaliacoes

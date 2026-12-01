@@ -44,6 +44,7 @@ from .bko_service import (
     sincronizar_avaliacoes,
     situacao_bko,
     situacao_bko_label,
+    url_whatsapp_bko,
 )
 from .models import BkoAvaliacaoParceiro, BkoCompetencia, Parceiro
 
@@ -220,6 +221,7 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
     )
     todas = list(
         competencia.avaliacoes.select_related("parceiro")
+        .prefetch_related("parceiro__contatos")
         .filter(parceiro_id__in=visiveis)
         .order_by("-aderencia_pct", "parceiro__nome")
     )
@@ -227,6 +229,7 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
         sit = situacao_bko(bool(av.parceiro.bko_ativo), av.faixa)
         av.situacao = sit
         av.situacao_label = situacao_bko_label(sit)
+        av.whatsapp_url = url_whatsapp_bko(av, competencia, situacao=sit)
 
     contadores = {
         SITUACAO_PARTICIPA: sum(1 for av in todas if av.parceiro.bko_ativo),
