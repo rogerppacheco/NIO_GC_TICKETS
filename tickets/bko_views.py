@@ -43,6 +43,7 @@ from .bko_service import (
     recalcular_todas,
     sincronizar_avaliacoes,
     enviar_whatsapp_bko,
+    montar_mensagem_whatsapp_bko,
     situacao_bko,
     situacao_bko_label,
 )
@@ -277,6 +278,9 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
         sit = situacao_bko(bool(av.parceiro.bko_ativo), av.faixa)
         av.situacao = sit
         av.situacao_label = situacao_bko_label(sit)
+        av.mensagem_whatsapp = montar_mensagem_whatsapp_bko(
+            av, competencia, situacao=sit
+        )
 
     contadores = {
         SITUACAO_PARTICIPA: sum(1 for av in todas if av.parceiro.bko_ativo),

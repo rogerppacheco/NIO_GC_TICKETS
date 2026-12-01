@@ -4373,7 +4373,11 @@ class ProjetoBkoTests(TestCase):
         self.client.force_login(self.spec)
         r = self.client.get(reverse("bko_portal") + "?anomes=202611&situacao=participa")
         self.assertContains(r, "WhatsApp")
+        self.assertContains(r, "Ver msg")
+        self.assertContains(r, "Copiar")
         self.assertContains(r, 'name="action" value="enviar_whatsapp"')
+        self.assertContains(r, "Canal Local")
+        self.assertContains(r, f'id="bko-msg-{av.pk}"')
 
     def test_enviar_whatsapp_bko_via_evolution(self):
         from unittest.mock import patch

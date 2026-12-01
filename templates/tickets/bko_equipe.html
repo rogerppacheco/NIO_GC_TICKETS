@@ -165,6 +165,11 @@
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_aproveitamento|floatformat:1 }} <span class="help">({{ a.aproveitamento_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_churn|floatformat:1 }} <span class="help">({{ a.churn_m3_vol_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:right;white-space:nowrap">
+            <textarea id="bko-msg-{{ a.pk }}" hidden>{{ a.mensagem_whatsapp }}</textarea>
+            <button class="btn btn-secondary" type="button"
+                    data-bko-ver-msg="bko-msg-{{ a.pk }}"
+                    data-bko-ver-titulo="{{ a.parceiro.nome }}">Ver msg</button>
+            <button class="btn btn-secondary" type="button" data-copy-target="bko-msg-{{ a.pk }}">Copiar</button>
             <form method="post" style="display:inline">
               {% csrf_token %}
               <input type="hidden" name="action" value="enviar_whatsapp">
@@ -218,4 +223,66 @@
     </table>
   </div>
 </div>
+
+<div id="bko-msg-overlay" class="modal-overlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="bko-msg-titulo" style="width:min(560px,100%)">
+    <div class="modal-h">
+      <h2 id="bko-msg-titulo">Mensagem BKO</h2>
+      <button type="button" class="icon-btn" id="bko-msg-fechar" aria-label="Fechar">×</button>
+    </div>
+    <div class="panel-b" style="display:grid;gap:0.75rem">
+      <textarea id="bko-msg-preview" class="mono" rows="16" readonly style="width:100%;resize:vertical"></textarea>
+      <div style="display:flex;gap:0.5rem;justify-content:flex-end;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" id="bko-msg-copiar">Copiar</button>
+        <button type="button" class="btn btn-secondary" id="bko-msg-fechar-2">Fechar</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const overlay = document.getElementById("bko-msg-overlay");
+  const preview = document.getElementById("bko-msg-preview");
+  const titulo = document.getElementById("bko-msg-titulo");
+  const btnCopiar = document.getElementById("bko-msg-copiar");
+  if (!overlay || !preview) return;
+
+  function fechar() {
+    overlay.hidden = true;
+    document.body.classList.remove("modal-open");
+  }
+  function abrir(texto, nome) {
+    preview.value = texto || "";
+    if (titulo) titulo.textContent = nome ? ("Mensagem BKO · " + nome) : "Mensagem BKO";
+    overlay.hidden = false;
+    document.body.classList.add("modal-open");
+    preview.focus();
+    preview.select();
+  }
+
+  document.addEventListener("click", function (ev) {
+    const btn = ev.target.closest("[data-bko-ver-msg]");
+    if (btn) {
+      const el = document.getElementById(btn.getAttribute("data-bko-ver-msg"));
+      abrir(el ? el.value : "", btn.getAttribute("data-bko-ver-titulo") || "");
+      return;
+    }
+    if (ev.target === overlay || ev.target.id === "bko-msg-fechar" || ev.target.id === "bko-msg-fechar-2") {
+      fechar();
+    }
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && !overlay.hidden) fechar();
+  });
+  if (btnCopiar) {
+    btnCopiar.addEventListener("click", function () {
+      if (window.copyText) window.copyText(preview.value, btnCopiar);
+      else navigator.clipboard.writeText(preview.value);
+    });
+  }
+})();
+</script>
 {% endblock %}
