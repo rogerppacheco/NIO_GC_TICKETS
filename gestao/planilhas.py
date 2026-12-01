@@ -130,6 +130,55 @@ def planilha_osab(parceiro: Parceiro) -> tuple[bytes, str]:
 from .fpd_format import planilha_fpd
 
 
+def _detalhes_churn_do_arquivo_lote(parceiro: Parceiro, data_analise=None) -> list[dict]:
+    """Reconstrói a base detalhada a partir do arquivo salvo no último lote de Churn."""
+    from .excel import ler_planilha, resolver_coluna
+    from .models import LoteImportacao
+    from .parceiros import indice_parceiros, resolver_parceiro_id
+    from .pipelines.churn import _linhas_detalhe_pdv
+    from .periodo import hoje
+
+    lote = (
+        LoteImportacao.objects.filter(tipo=LoteImportacao.Tipo.CHURN, ok=True)
+        .exclude(arquivo="")
+        .order_by("-criado_em")
+        .first()
+    )
+    if not lote or not lote.arquivo:
+        return []
+    try:
+        with lote.arquivo.open("rb") as fh:
+            df = ler_planilha(fh, lote.arquivo_nome or lote.arquivo.name)
+    except Exception:
+        return []
+    col_pdv = resolver_coluna(df, ["DESC_APELIDO", "nm_pdv_rel"])
+    col_anomes = resolver_coluna(df, ["ANOMES_GROSS"])
+    col_tp = resolver_coluna(df, ["TP_RETIRADA"])
+    if not col_pdv:
+        return []
+    indice = indice_parceiros()
+    mask = []
+    for valor in df[col_pdv].tolist():
+        pid = resolver_parceiro_id(str(valor) if valor is not None else "", indice)
+        mask.append(pid == parceiro.id)
+    df_pdv = df[pd.Series(mask, index=df.index)].copy()
+    if df_pdv.empty:
+        # Fallback por nome do PDV na coluna.
+        nome = (parceiro.nome or "").strip().upper()
+        if nome:
+            df_pdv = df[
+                df[col_pdv].fillna("").astype(str).str.strip().str.upper() == nome
+            ].copy()
+    if df_pdv.empty:
+        return []
+    return _linhas_detalhe_pdv(
+        df_pdv,
+        col_anomes=col_anomes,
+        col_tp=col_tp,
+        data_analise=data_analise or hoje(),
+    )
+
+
 def planilha_churn(parceiro: Parceiro) -> tuple[bytes, str]:
     """Excel de churn do PDV: Resumo mês a mês (VOL/NÃO VOL, M3/M6) + Base detalhada."""
     from .periodo import label_anomes, rotulo_mx
@@ -181,9 +230,26 @@ def planilha_churn(parceiro: Parceiro) -> tuple[bytes, str]:
 
     detalhes: list[dict] = []
     for h in historicos:
-        if h.detalhes:
+        if h.mensagem and h.detalhes:
             detalhes = list(h.detalhes)
             break
+    if not detalhes:
+        for h in historicos:
+            if h.detalhes:
+                detalhes = list(h.detalhes)
+                break
+    if not detalhes:
+        detalhes = _detalhes_churn_do_arquivo_lote(
+            parceiro, data_analise=ultima or (historicos[0].data_analise if historicos else None)
+        )
+        # Cacheia no registro da mensagem para os próximos envios.
+        if detalhes:
+            alvo = next((h for h in historicos if h.mensagem), None) or (
+                historicos[0] if historicos else None
+            )
+            if alvo:
+                HistoricoChurn.objects.filter(pk=alvo.pk).update(detalhes=detalhes)
+
     df_base = pd.DataFrame(detalhes) if detalhes else pd.DataFrame(
         columns=["MARCACAO", "CLASSIFICACAO"]
     )

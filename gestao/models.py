@@ -32,6 +32,11 @@ class LoteImportacao(models.Model):
 
     tipo = models.CharField(max_length=20, choices=Tipo.choices, db_index=True)
     arquivo_nome = models.CharField(max_length=255)
+    arquivo = models.FileField(
+        upload_to="gestao_lotes/%Y/%m/",
+        blank=True,
+        help_text="Arquivo original da importação (usado p.ex. para base detalhada do Churn).",
+    )
     ok = models.BooleanField(default=True)
     erro = models.TextField(blank=True)
     resumo = models.JSONField(default=dict, blank=True)

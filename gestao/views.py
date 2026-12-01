@@ -181,8 +181,17 @@ def _parceiros_recorte(request):
     return parceiros_gestao(request.user, "todos")
 
 
-def _lote(request, tipo: str, arquivo_nome: str, ok: bool, resumo: dict, erro: str = "") -> LoteImportacao:
-    return LoteImportacao.objects.create(
+def _lote(
+    request,
+    tipo: str,
+    arquivo_nome: str,
+    ok: bool,
+    resumo: dict,
+    erro: str = "",
+    *,
+    arquivo=None,
+) -> LoteImportacao:
+    lote = LoteImportacao.objects.create(
         tipo=tipo,
         arquivo_nome=arquivo_nome,
         ok=ok,
@@ -191,6 +200,15 @@ def _lote(request, tipo: str, arquivo_nome: str, ok: bool, resumo: dict, erro: s
         criado_por=request.user if request.user.is_authenticated else None,
         gerencia=_gerencia_lote(request)[:120],
     )
+    if arquivo is not None and ok:
+        try:
+            if hasattr(arquivo, "seek"):
+                arquivo.seek(0)
+            lote.arquivo.save(arquivo_nome, arquivo, save=True)
+        except Exception:
+            # Importação já ok; arquivo é complemento (base detalhada / auditoria).
+            pass
+    return lote
 
 
 def _lotes_gerencia(request, tipo: str | None = None, *, ok: bool | None = True):
@@ -1739,8 +1757,19 @@ def importar_churn_view(request: HttpRequest) -> HttpResponse:
         arquivo = form.cleaned_data["arquivo"]
         try:
             resumo = processar_churn(arquivo, arquivo.name)
-            _lote(request, LoteImportacao.Tipo.CHURN, arquivo.name, True, resumo)
-            messages.success(request, f"Churn processado: {resumo['pdvs']} PDV(s), {resumo['linhas']} safras.")
+            _lote(
+                request,
+                LoteImportacao.Tipo.CHURN,
+                arquivo.name,
+                True,
+                resumo,
+                arquivo=arquivo,
+            )
+            messages.success(
+                request,
+                f"Churn processado: {resumo['pdvs']} PDV(s), {resumo['linhas']} safras. "
+                "Reenvie o WhatsApp para anexar a base detalhada (VOL/NÃO VOL e M3/M6).",
+            )
             return _voltar(request, "gestao_churn")
         except Exception as exc:
             _lote(request, LoteImportacao.Tipo.CHURN, arquivo.name, False, {}, str(exc))
@@ -1817,6 +1846,7 @@ def _render_churn(request, form):
         if row.mensagem:
             mensagens.append(row)
             vistos.add(row.parceiro_id)
+    base_detalhada_ok = any(bool(m.detalhes) for m in mensagens)
     return render(
         request,
         "gestao/churn.html",
@@ -1825,6 +1855,7 @@ def _render_churn(request, form):
             "gross_form": GrossForm() if _pode_importar(request) else None,
             "historico": historico,
             "mensagens": mensagens,
+            "base_detalhada_ok": base_detalhada_ok,
             "gross": GrossMensal.objects.select_related("parceiro").filter(parceiro__in=visiveis).order_by("-anomes")[:40],
             "pode_importar": _pode_importar(request),
             "pode_enviar": _pode_enviar(request),

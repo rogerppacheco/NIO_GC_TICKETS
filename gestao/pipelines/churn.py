@@ -206,15 +206,22 @@ def processar_churn(arquivo, nome_arquivo: str) -> dict:
         if teve:
             mensagem += f"💰 *Bônus potencial total:* {formatar_moeda(bonus_total)}\n"
             mensagem += "⚠️ _Valores simulados. Elegibilidade exige adimplência e sem downgrade._"
+            detalhes_pdv = _linhas_detalhe_pdv(
+                df_pdv,
+                col_anomes=col_anomes,
+                col_tp=col_tp,
+                data_analise=data_analise,
+            )
             if linhas_hist:
                 linhas_hist[0].mensagem = mensagem
-                linhas_hist[0].detalhes = _linhas_detalhe_pdv(
-                    df_pdv,
-                    col_anomes=col_anomes,
-                    col_tp=col_tp,
-                    data_analise=data_analise,
+                linhas_hist[0].detalhes = detalhes_pdv
+            criados = HistoricoChurn.objects.bulk_create(linhas_hist)
+            # Garante persistência do JSON no Postgres (bulk_create + update explícito).
+            if criados and detalhes_pdv:
+                HistoricoChurn.objects.filter(pk=criados[0].pk).update(
+                    mensagem=mensagem,
+                    detalhes=detalhes_pdv,
                 )
-            HistoricoChurn.objects.bulk_create(linhas_hist)
             linhas += len(linhas_hist)
             mensagens_pdv += 1
 
