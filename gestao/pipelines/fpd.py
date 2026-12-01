@@ -54,10 +54,28 @@ def _atualizar_progresso_fpd(
 
 
 def _status_aberta(valor) -> bool:
-    txt = str(valor or "").strip().lower()
+    """Fatura em aberto no FPD/SPD oficial: Aberta / Aguardando arrecadação.
+
+    Não usa 'aguardando' genérico — isso puxava 'Aguardando Pagamento' e
+    inflava o % (ex.: 17,9% vs 12,8% oficial).
+    """
+    txt = str(valor or "").strip().lower().replace("_", " ")
     if not txt:
         return False
-    return txt in {"aberta", "open", "aguardando_arrecadacao"} or "abert" in txt or "aguardando" in txt
+    if txt in {
+        "aberta",
+        "open",
+        "em aberto",
+        "aguardando arrecadacao",
+        "aguardando arrecadação",
+    }:
+        return True
+    if txt.startswith("aberta"):
+        return True
+    # Só arrecadação — não qualquer "Aguardando …"
+    if "arrecad" in txt and ("aguard" in txt or "abert" in txt):
+        return True
+    return False
 
 
 def _status_paga(valor) -> bool:

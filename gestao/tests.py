@@ -1288,6 +1288,17 @@ class FpdChurnTests(TestCase):
             gross=10,
         )
 
+    def test_status_aberta_nao_conta_aguardando_pagamento(self):
+        from gestao.pipelines.fpd import _status_aberta
+
+        self.assertTrue(_status_aberta("Aberta"))
+        self.assertTrue(_status_aberta("AGUARDANDO_ARRECADACAO"))
+        self.assertTrue(_status_aberta("Aguardando Arrecadação"))
+        self.assertFalse(_status_aberta("Aguardando Pagamento-PAYMENT_STATUS_FAILED"))
+        self.assertFalse(_status_aberta("Aguardando Pagamento-INVALID_SESSION_DATA"))
+        self.assertFalse(_status_aberta("Paga"))
+        self.assertFalse(_status_aberta(""))
+
     def test_fpd(self):
         mes = timezone.localdate().strftime("%m/%Y")
         arquivo = _xlsx(
