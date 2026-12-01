@@ -4321,6 +4321,27 @@ class ProjetoBkoTests(TestCase):
         self.assertTrue(av.completo)
         self.assertEqual(av.faixa, BkoAvaliacaoParceiro.Faixa.EXCELENTE)
 
+    def test_motor_zera_quando_nao_melhor_que_canal(self):
+        from tickets.bko_service import aplicar_pontos
+
+        # Igual ao canal ou pior → 0 (sem nota parcial/linear).
+        av = BkoAvaliacaoParceiro(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            spd_pct=8.0,  # igual canal_spd
+            fpd_pct=12.0,  # pior que canal_fpd 10
+            match_pct=85.0,  # igual canal_match
+            aproveitamento_pct=60.0,  # pior que 70
+            churn_m3_vol_pct=5.0,  # igual canal_churn
+        )
+        aplicar_pontos(av, self.competencia)
+        self.assertEqual(av.pts_spd, 0.0)
+        self.assertEqual(av.pts_fpd, 0.0)
+        self.assertEqual(av.pts_match, 0.0)
+        self.assertEqual(av.pts_aproveitamento, 0.0)
+        self.assertEqual(av.pts_churn, 0.0)
+        self.assertEqual(av.aderencia_pct, 0.0)
+
     def test_sync_puxa_fpd_spd_aproveitamento(self):
         from gestao.models import HistoricoOSAB, LoteImportacao, RelatorioFPD
         from tickets.bko_service import sincronizar_avaliacoes

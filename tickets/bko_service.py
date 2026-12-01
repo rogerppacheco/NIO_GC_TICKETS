@@ -100,25 +100,21 @@ def label_anomes(anomes: int) -> str:
 
 
 def _pts_menor_melhor(valor: float | None, canal: float | None, peso: float) -> float:
-    """SPD / FPD / Churn: cheio se <= canal; cai linearmente até canal+canal (ou +10pp)."""
+    """SPD / FPD / Churn: peso cheio só se melhor que o Canal Local (valor < canal); senão 0."""
     if valor is None or canal is None:
         return 0.0
-    if valor <= canal:
+    if float(valor) < float(canal):
         return float(peso)
-    span = max(float(canal), 10.0)
-    fator = max(0.0, 1.0 - (float(valor) - float(canal)) / span)
-    return round(peso * fator, 2)
+    return 0.0
 
 
 def _pts_maior_melhor(valor: float | None, canal: float | None, peso: float) -> float:
-    """Match / Aproveitamento: cheio se >= canal; proporcional abaixo."""
+    """Match / Aproveitamento: peso cheio só se melhor que o Canal Local (valor > canal); senão 0."""
     if valor is None or canal is None:
         return 0.0
-    if canal <= 0:
-        return float(peso) if valor >= 0 else 0.0
-    if valor >= canal:
+    if float(valor) > float(canal):
         return float(peso)
-    return round(peso * (float(valor) / float(canal)), 2)
+    return 0.0
 
 
 def _nota_indicador(pts: float, peso: float) -> str:
