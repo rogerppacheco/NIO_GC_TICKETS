@@ -55,13 +55,25 @@ _FILTROS_SITUACAO = {
 }
 
 
-def _parceiros_bko_visiveis(user):
-    """Escopo do ranking BKO: especialista só a própria carteira; demais via parceiros_visiveis."""
+def _pode_escopo_ampla_bko(user) -> bool:
+    """Só admin/gerência podem abrir visão além da própria carteira."""
+    return eh_admin(user) or eh_gerencia(user)
+
+
+def _escopo_bko(request: HttpRequest, user) -> str:
+    """Default sempre 'meus'. 'ampla' só para admin/gerência."""
+    bruto = (request.GET.get("escopo") or request.POST.get("escopo") or "meus").strip().lower()
+    if bruto == "ampla" and _pode_escopo_ampla_bko(user):
+        return "ampla"
+    return "meus"
+
+
+def _parceiros_bko_visiveis(user, *, escopo: str = "meus"):
+    """Escopo do ranking BKO. Default: PDVs em que o usuário é o especialista."""
     qs = parceiros_visiveis(user).filter(ativo=True)
-    # Cinto e suspenders: especialista nunca vê carteira alheia, mesmo se o papel misturar.
-    if eh_especialista(user) and not eh_admin(user) and not eh_gerencia(user):
-        qs = qs.filter(especialista=user)
-    return qs
+    if escopo == "ampla" and _pode_escopo_ampla_bko(user):
+        return qs
+    return qs.filter(especialista=user)
 
 
 def _equipe_bko(user) -> bool:
@@ -161,10 +173,13 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             situacao_redir = request.POST.get("situacao") or SITUACAO_PARTICIPA
             if situacao_redir not in _FILTROS_SITUACAO:
                 situacao_redir = SITUACAO_PARTICIPA
+            escopo_redir = _escopo_bko(request, request.user)
             pdv_id = request.POST.get("parceiro_id")
             incluir = (request.POST.get("incluir") or "").strip() in {"1", "true", "on"}
             visiveis_ids = set(
-                _parceiros_bko_visiveis(request.user).values_list("pk", flat=True)
+                _parceiros_bko_visiveis(
+                    request.user, escopo=escopo_redir
+                ).values_list("pk", flat=True)
             )
             try:
                 pdv_pk = int(pdv_id)
@@ -189,7 +204,8 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
                 else:
                     messages.error(request, "PDV não encontrado.")
             return redirect(
-                f"{request.path}?anomes={competencia.anomes}&situacao={situacao_redir}"
+                f"{request.path}?anomes={competencia.anomes}"
+                f"&situacao={situacao_redir}&escopo={escopo_redir}"
             )
         return redirect(f"{request.path}?anomes={competencia.anomes}")
 
@@ -197,9 +213,10 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
     if situacao_filtro not in _FILTROS_SITUACAO:
         situacao_filtro = SITUACAO_PARTICIPA
 
-    visiveis = set(_parceiros_bko_visiveis(request.user).values_list("pk", flat=True))
-    so_meus = eh_especialista(request.user) and not eh_admin(request.user) and not eh_gerencia(
-        request.user
+    escopo = _escopo_bko(request, request.user)
+    so_meus = escopo == "meus"
+    visiveis = set(
+        _parceiros_bko_visiveis(request.user, escopo=escopo).values_list("pk", flat=True)
     )
     todas = list(
         competencia.avaliacoes.select_related("parceiro")
@@ -245,6 +262,8 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             "contadores": contadores,
             "situacao_labels": SITUACAO_LABELS,
             "so_meus": so_meus,
+            "escopo": escopo,
+            "pode_escopo_ampla": _pode_escopo_ampla_bko(request.user),
         },
     )
 
@@ -257,8 +276,12 @@ def bko_avaliacao_editar(request: HttpRequest, pk: int) -> HttpResponse:
         BkoAvaliacaoParceiro.objects.select_related("competencia", "parceiro"),
         pk=pk,
     )
+    # Edição: usa o escopo da query (meus/ampla) para não bloquear admin na visão ampla.
+    escopo_edit = _escopo_bko(request, request.user)
     if av.parceiro_id not in set(
-        _parceiros_bko_visiveis(request.user).values_list("pk", flat=True)
+        _parceiros_bko_visiveis(request.user, escopo=escopo_edit).values_list(
+            "pk", flat=True
+        )
     ):
         raise Http404("Página não encontrada.")
     if av.competencia.status == BkoCompetencia.Status.FECHADA:

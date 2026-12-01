@@ -13,6 +13,7 @@
   <div class="panel-b" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end">
     <form method="get" style="display:flex;gap:0.5rem;align-items:end;flex-wrap:wrap">
       <input type="hidden" name="situacao" value="{{ situacao_filtro }}">
+      <input type="hidden" name="escopo" value="{{ escopo }}">
       <div>
         <label for="id_anomes_sel">Competência</label>
         <select name="anomes" id="id_anomes_sel" class="fila-pick" onchange="this.form.submit()">
@@ -101,29 +102,35 @@
 
 <div class="panel">
   <div class="panel-h" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between">
-    <h2 style="margin:0">Ranking PDVs BKO{% if so_meus %} · sua carteira{% endif %}</h2>
-    <div style="display:flex;flex-wrap:wrap;gap:0.4rem">
+    <h2 style="margin:0">Ranking PDVs BKO{% if so_meus %} · sua carteira{% else %} · visão ampla{% endif %}</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:0.4rem;align-items:center">
+      {% if pode_escopo_ampla %}
+      <a class="btn {% if escopo == 'meus' %}btn-primary{% else %}btn-secondary{% endif %}"
+         href="?anomes={{ competencia.anomes }}&situacao={{ situacao_filtro }}&escopo=meus">Meus</a>
+      <a class="btn {% if escopo == 'ampla' %}btn-primary{% else %}btn-secondary{% endif %}"
+         href="?anomes={{ competencia.anomes }}&situacao={{ situacao_filtro }}&escopo=ampla">Visão ampla</a>
+      {% endif %}
       <a class="btn {% if situacao_filtro == 'participa' %}btn-primary{% else %}btn-secondary{% endif %}"
-         href="?anomes={{ competencia.anomes }}&situacao=participa">
+         href="?anomes={{ competencia.anomes }}&situacao=participa&escopo={{ escopo }}">
         Participa ({{ contadores.participa }})
       </a>
       <a class="btn {% if situacao_filtro == 'entrar' %}btn-primary{% else %}btn-secondary{% endif %}"
-         href="?anomes={{ competencia.anomes }}&situacao=entrar">
+         href="?anomes={{ competencia.anomes }}&situacao=entrar&escopo={{ escopo }}">
         Qualifica entrar ({{ contadores.entrar }})
       </a>
       <a class="btn {% if situacao_filtro == 'sair' %}btn-primary{% else %}btn-secondary{% endif %}"
-         href="?anomes={{ competencia.anomes }}&situacao=sair">
+         href="?anomes={{ competencia.anomes }}&situacao=sair&escopo={{ escopo }}">
         Qualifica sair ({{ contadores.sair }})
       </a>
       <a class="btn {% if situacao_filtro == 'todos' %}btn-primary{% else %}btn-secondary{% endif %}"
-         href="?anomes={{ competencia.anomes }}&situacao=todos">
+         href="?anomes={{ competencia.anomes }}&situacao=todos&escopo={{ escopo }}">
         Todos ({{ contadores.todos }})
       </a>
     </div>
   </div>
   <div class="panel-b" style="padding:0;overflow-x:auto">
     <p class="help" style="margin:0.75rem 0.75rem 0">
-      {% if so_meus %}Especialista vê apenas os PDVs da própria carteira. {% endif %}
+      {% if so_meus %}Exibindo só PDVs em que você é o especialista. {% else %}Visão ampla do escopo permitido. {% endif %}
       Lista oficial = flag “Participa do Projeto BKO”. Entrar = Excelente/Adequado sem flag.
       Sair = Crítico/Grave com flag. Incluir/remover não é automático.
     </p>
@@ -167,6 +174,7 @@
               <input type="hidden" name="parceiro_id" value="{{ a.parceiro_id }}">
               <input type="hidden" name="incluir" value="0">
               <input type="hidden" name="situacao" value="{{ situacao_filtro }}">
+              <input type="hidden" name="escopo" value="{{ escopo }}">
               <button class="btn btn-secondary" type="submit">Remover do BKO</button>
             </form>
             {% else %}
@@ -176,6 +184,7 @@
               <input type="hidden" name="parceiro_id" value="{{ a.parceiro_id }}">
               <input type="hidden" name="incluir" value="1">
               <input type="hidden" name="situacao" value="{{ situacao_filtro }}">
+              <input type="hidden" name="escopo" value="{{ escopo }}">
               <button class="btn btn-primary" type="submit">Incluir no BKO</button>
             </form>
             {% endif %}

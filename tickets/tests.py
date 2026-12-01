@@ -4685,6 +4685,11 @@ class ProjetoBkoTests(TestCase):
         self.assertContains(r, self.pdv.nome)
         self.assertContains(r, "sua carteira")
         self.assertNotContains(r, pdv_outro.nome)
+        # Especialista não pode forçar visão ampla
+        r_ampla = self.client.get(
+            reverse("bko_portal") + "?anomes=202611&situacao=todos&escopo=ampla"
+        )
+        self.assertNotContains(r_ampla, pdv_outro.nome)
 
         self.client.force_login(outro_spec)
         r2 = self.client.get(
@@ -4693,6 +4698,48 @@ class ProjetoBkoTests(TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertContains(r2, pdv_outro.nome)
         self.assertNotContains(r2, self.pdv.nome)
+
+    def test_gestor_default_meus_e_pode_ampla(self):
+        User = get_user_model()
+        gestor = User.objects.create_user(
+            "gestor_bko", "gestor.bko@x.com", "x", is_staff=True, first_name="Gestor"
+        )
+        PerfilStaff.objects.create(user=gestor, papel=PerfilStaff.Papel.GESTOR)
+        pdv_gestor = Parceiro.objects.create(
+            codigo_pdv="BKO_GES",
+            nome="PDV Do Gestor",
+            especialista=gestor,
+            bko_ativo=True,
+        )
+        BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            aderencia_pct=90,
+            faixa=BkoAvaliacaoParceiro.Faixa.EXCELENTE,
+            completo=True,
+        )
+        BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=pdv_gestor,
+            aderencia_pct=80,
+            faixa=BkoAvaliacaoParceiro.Faixa.ADEQUADO,
+            completo=True,
+        )
+
+        self.client.force_login(gestor)
+        r_meus = self.client.get(
+            reverse("bko_portal") + "?anomes=202611&situacao=todos"
+        )
+        self.assertContains(r_meus, pdv_gestor.nome)
+        self.assertContains(r_meus, "sua carteira")
+        self.assertNotContains(r_meus, self.pdv.nome)
+
+        r_ampla = self.client.get(
+            reverse("bko_portal") + "?anomes=202611&situacao=todos&escopo=ampla"
+        )
+        self.assertContains(r_ampla, pdv_gestor.nome)
+        self.assertContains(r_ampla, self.pdv.nome)
+        self.assertContains(r_ampla, "visão ampla")
 
     def test_ranking_filtro_entrar_lista_elegivel(self):
         from tickets.bko_service import aplicar_pontos, sincronizar_avaliacoes
