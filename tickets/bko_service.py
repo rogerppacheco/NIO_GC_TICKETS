@@ -33,6 +33,47 @@ _FAIXAS_ORDEM = [
     BkoAvaliacaoParceiro.Faixa.EXCELENTE,
 ]
 
+# Qualificação entrar/sair pela faixa da competência (scorecard completo).
+FAIXAS_ENTRAR = {
+    BkoAvaliacaoParceiro.Faixa.EXCELENTE,
+    BkoAvaliacaoParceiro.Faixa.ADEQUADO,
+}
+FAIXAS_SAIR = {
+    BkoAvaliacaoParceiro.Faixa.CRITICO,
+    BkoAvaliacaoParceiro.Faixa.GRAVE,
+}
+
+SITUACAO_PARTICIPA = "participa"
+SITUACAO_ENTRAR = "entrar"
+SITUACAO_SAIR = "sair"
+SITUACAO_FORA = "fora"
+
+SITUACAO_LABELS = {
+    SITUACAO_PARTICIPA: "Participa",
+    SITUACAO_ENTRAR: "Qualifica para entrar",
+    SITUACAO_SAIR: "Qualifica para sair",
+    SITUACAO_FORA: "Fora",
+}
+
+
+def situacao_bko(participa: bool, faixa: str) -> str:
+    """Deriva situação do PDV: participa | entrar | sair | fora.
+
+    Participação oficial continua em ``Parceiro.bko_ativo`` (manual).
+    Entrar/sair só com faixa completa Excelente/Adequado ou Crítico/Grave.
+    """
+    if participa:
+        if faixa in FAIXAS_SAIR:
+            return SITUACAO_SAIR
+        return SITUACAO_PARTICIPA
+    if faixa in FAIXAS_ENTRAR:
+        return SITUACAO_ENTRAR
+    return SITUACAO_FORA
+
+
+def situacao_bko_label(codigo: str) -> str:
+    return SITUACAO_LABELS.get(codigo, SITUACAO_LABELS[SITUACAO_FORA])
+
 
 def anomes_atual(hoje: date | None = None) -> int:
     d = hoje or timezone.localdate()
@@ -514,7 +555,8 @@ def sincronizar_avaliacoes(
         fields=["canal_spd", "canal_fpd", "canal_aproveitamento", "atualizado_em"]
     )
 
-    parceiros = list(Parceiro.objects.filter(ativo=True, bko_ativo=True))
+    # Avalia todos os PDVs ativos: participantes + candidatos a entrar.
+    parceiros = list(Parceiro.objects.filter(ativo=True))
     criados = atualizados = 0
     for p in parceiros:
         av, created = BkoAvaliacaoParceiro.objects.get_or_create(
@@ -628,7 +670,9 @@ def reabrir_competencia(competencia: BkoCompetencia) -> BkoCompetencia:
 
 
 def medias_carteira(competencia: BkoCompetencia) -> dict[str, float | None]:
-    qs = competencia.avaliacoes.all()
+    """Médias só dos participantes oficiais (bko_ativo), não dilui com candidatos."""
+    qs = competencia.avaliacoes.filter(parceiro__bko_ativo=True)
+
     def _avg(field: str) -> float | None:
         v = qs.aggregate(a=Avg(field))["a"]
         return round(float(v), 2) if v is not None else None

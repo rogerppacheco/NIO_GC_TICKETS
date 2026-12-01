@@ -74,7 +74,10 @@ class Parceiro(models.Model):
         "Participa do Projeto BKO",
         default=False,
         db_index=True,
-        help_text="Inclui o PDV no ranking e na apuração mensal do Projeto BKO.",
+        help_text=(
+            "Lista oficial de participantes do Projeto BKO. "
+            "Qualificação para entrar/sair é derivada da faixa da competência."
+        ),
     )
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)

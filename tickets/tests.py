@@ -4615,3 +4615,85 @@ class ProjetoBkoTests(TestCase):
         self.assertContains(r, reverse("bko_portal"))
         self.assertContains(r, "Projeto BKO")
 
+    def test_situacao_bko_entrar_sair_participa(self):
+        from tickets.bko_service import (
+            SITUACAO_ENTRAR,
+            SITUACAO_FORA,
+            SITUACAO_PARTICIPA,
+            SITUACAO_SAIR,
+            situacao_bko,
+        )
+        from tickets.models import BkoAvaliacaoParceiro
+
+        F = BkoAvaliacaoParceiro.Faixa
+        self.assertEqual(situacao_bko(False, F.EXCELENTE), SITUACAO_ENTRAR)
+        self.assertEqual(situacao_bko(False, F.ADEQUADO), SITUACAO_ENTRAR)
+        self.assertEqual(situacao_bko(False, F.ATENCAO), SITUACAO_FORA)
+        self.assertEqual(situacao_bko(True, F.ADEQUADO), SITUACAO_PARTICIPA)
+        self.assertEqual(situacao_bko(True, F.GRAVE), SITUACAO_SAIR)
+        self.assertEqual(situacao_bko(True, F.CRITICO), SITUACAO_SAIR)
+        self.assertEqual(situacao_bko(True, F.PENDENTE), SITUACAO_PARTICIPA)
+
+    def test_sync_cria_avaliacao_para_pdv_sem_flag_bko(self):
+        from tickets.bko_service import sincronizar_avaliacoes
+
+        candidato = Parceiro.objects.create(
+            codigo_pdv="BKO_CAND",
+            nome="PDV Candidato",
+            especialista=self.spec,
+            bko_ativo=False,
+        )
+        sincronizar_avaliacoes(self.competencia)
+        self.assertTrue(
+            BkoAvaliacaoParceiro.objects.filter(
+                competencia=self.competencia, parceiro=candidato
+            ).exists()
+        )
+
+    def test_ranking_filtro_entrar_lista_elegivel(self):
+        from tickets.bko_service import aplicar_pontos, sincronizar_avaliacoes
+
+        candidato = Parceiro.objects.create(
+            codigo_pdv="BKO_ENT",
+            nome="PDV Qualifica Entrar",
+            especialista=self.spec,
+            bko_ativo=False,
+        )
+        sincronizar_avaliacoes(self.competencia)
+        av_cand = BkoAvaliacaoParceiro.objects.get(
+            competencia=self.competencia, parceiro=candidato
+        )
+        av_cand.spd_pct = 5.0
+        av_cand.fpd_pct = 8.0
+        av_cand.match_pct = 90.0
+        av_cand.aproveitamento_pct = 80.0
+        av_cand.churn_m3_vol_pct = 3.0
+        aplicar_pontos(av_cand, self.competencia)
+        av_cand.save()
+        self.assertEqual(av_cand.faixa, BkoAvaliacaoParceiro.Faixa.EXCELENTE)
+
+        av_part = BkoAvaliacaoParceiro.objects.get(
+            competencia=self.competencia, parceiro=self.pdv
+        )
+        av_part.spd_pct = 5.0
+        av_part.fpd_pct = 8.0
+        av_part.match_pct = 90.0
+        av_part.aproveitamento_pct = 80.0
+        av_part.churn_m3_vol_pct = 3.0
+        aplicar_pontos(av_part, self.competencia)
+        av_part.save()
+
+        self.client.force_login(self.spec)
+        r_default = self.client.get(reverse("bko_portal") + "?anomes=202611")
+        self.assertEqual(r_default.status_code, 200)
+        self.assertContains(r_default, self.pdv.nome)
+        self.assertNotContains(r_default, candidato.nome)
+
+        r_entrar = self.client.get(
+            reverse("bko_portal") + "?anomes=202611&situacao=entrar"
+        )
+        self.assertEqual(r_entrar.status_code, 200)
+        self.assertContains(r_entrar, candidato.nome)
+        self.assertContains(r_entrar, "Qualifica para entrar")
+        self.assertNotContains(r_entrar, self.pdv.nome)
+

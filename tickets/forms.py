@@ -106,7 +106,10 @@ class ParceiroForm(forms.ModelForm):
                 "Define Regular (>6 meses) ou Iniciante (≤6 meses) no ranking de VB."
             ),
             "emails_empresario": "Separe vários e-mails com vírgula ou uma linha por endereço.",
-            "bko_ativo": "Inclui o PDV no ranking e na apuração mensal do Projeto BKO.",
+            "bko_ativo": (
+                "Lista oficial de participantes do Projeto BKO. "
+                "Qualificação para entrar/sair é derivada da faixa da competência."
+            ),
         }
         widgets = {
             "endereco": forms.Textarea(attrs={"rows": 3}),

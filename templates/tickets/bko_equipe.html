@@ -12,6 +12,7 @@
 <div class="panel" style="margin-bottom:1rem">
   <div class="panel-b" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end">
     <form method="get" style="display:flex;gap:0.5rem;align-items:end;flex-wrap:wrap">
+      <input type="hidden" name="situacao" value="{{ situacao_filtro }}">
       <div>
         <label for="id_anomes_sel">Competência</label>
         <select name="anomes" id="id_anomes_sel" class="fila-pick" onchange="this.form.submit()">
@@ -95,16 +96,41 @@
 </div>
 
 {% if medias.aderencia != None %}
-<p class="help">Média da carteira: aderência {{ medias.aderencia }}% · SPD {{ medias.spd|default:"—" }} · FPD {{ medias.fpd|default:"—" }}</p>
+<p class="help">Média da carteira (participantes): aderência {{ medias.aderencia }}% · SPD {{ medias.spd|default:"—" }} · FPD {{ medias.fpd|default:"—" }}</p>
 {% endif %}
 
 <div class="panel">
-  <div class="panel-h"><h2>Ranking PDVs BKO</h2></div>
+  <div class="panel-h" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between">
+    <h2 style="margin:0">Ranking PDVs BKO</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:0.4rem">
+      <a class="btn {% if situacao_filtro == 'participa' %}btn-primary{% else %}btn-secondary{% endif %}"
+         href="?anomes={{ competencia.anomes }}&situacao=participa">
+        Participa ({{ contadores.participa }})
+      </a>
+      <a class="btn {% if situacao_filtro == 'entrar' %}btn-primary{% else %}btn-secondary{% endif %}"
+         href="?anomes={{ competencia.anomes }}&situacao=entrar">
+        Qualifica entrar ({{ contadores.entrar }})
+      </a>
+      <a class="btn {% if situacao_filtro == 'sair' %}btn-primary{% else %}btn-secondary{% endif %}"
+         href="?anomes={{ competencia.anomes }}&situacao=sair">
+        Qualifica sair ({{ contadores.sair }})
+      </a>
+      <a class="btn {% if situacao_filtro == 'todos' %}btn-primary{% else %}btn-secondary{% endif %}"
+         href="?anomes={{ competencia.anomes }}&situacao=todos">
+        Todos ({{ contadores.todos }})
+      </a>
+    </div>
+  </div>
   <div class="panel-b" style="padding:0;overflow-x:auto">
+    <p class="help" style="margin:0.75rem 0.75rem 0">
+      Lista oficial = flag “Participa do Projeto BKO”. Entrar = Excelente/Adequado sem flag.
+      Sair = Crítico/Grave com flag. Incluir/remover não é automático.
+    </p>
     <table class="table" style="width:100%;border-collapse:collapse;font-size:0.92rem">
       <thead>
         <tr>
           <th style="text-align:left;padding:0.65rem 0.75rem">PDV</th>
+          <th style="padding:0.65rem 0.5rem">Situação</th>
           <th style="padding:0.65rem 0.5rem">Aderência</th>
           <th style="padding:0.65rem 0.5rem">Faixa</th>
           <th style="padding:0.65rem 0.5rem">SPD/{{ pesos.spd }}</th>
@@ -122,6 +148,7 @@
             <strong>{{ a.parceiro.nome }}</strong>
             <div class="help">{{ a.parceiro.codigo_pdv }}</div>
           </td>
+          <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.situacao_label }}</td>
           <td style="padding:0.65rem 0.5rem;text-align:center"><strong>{{ a.aderencia_pct|floatformat:1 }}%</strong></td>
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.get_faixa_display }}{% if not a.completo %} · incompleto{% endif %}</td>
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_spd|floatformat:1 }} <span class="help">({{ a.spd_pct|default:"—"|floatformat:1 }}%)</span></td>
@@ -129,14 +156,45 @@
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_match|floatformat:1 }} <span class="help">({{ a.match_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_aproveitamento|floatformat:1 }} <span class="help">({{ a.aproveitamento_pct|default:"—"|floatformat:1 }}%)</span></td>
           <td style="padding:0.65rem 0.5rem;text-align:center">{{ a.pts_churn|floatformat:1 }} <span class="help">({{ a.churn_m3_vol_pct|default:"—"|floatformat:1 }}%)</span></td>
-          <td style="padding:0.65rem 0.5rem;text-align:right">
+          <td style="padding:0.65rem 0.5rem;text-align:right;white-space:nowrap">
             {% if competencia.status == 'aberta' %}
             <a class="btn btn-secondary" href="{% url 'bko_avaliacao_editar' a.pk %}">Editar</a>
+            {% if a.parceiro.bko_ativo %}
+            <form method="post" style="display:inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="alterar_participacao">
+              <input type="hidden" name="parceiro_id" value="{{ a.parceiro_id }}">
+              <input type="hidden" name="incluir" value="0">
+              <input type="hidden" name="situacao" value="{{ situacao_filtro }}">
+              <button class="btn btn-secondary" type="submit">Remover do BKO</button>
+            </form>
+            {% else %}
+            <form method="post" style="display:inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="alterar_participacao">
+              <input type="hidden" name="parceiro_id" value="{{ a.parceiro_id }}">
+              <input type="hidden" name="incluir" value="1">
+              <input type="hidden" name="situacao" value="{{ situacao_filtro }}">
+              <button class="btn btn-primary" type="submit">Incluir no BKO</button>
+            </form>
+            {% endif %}
             {% endif %}
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="9" style="padding:1rem" class="help">Nenhum PDV com flag BKO. Marque “Participa do Projeto BKO” no cadastro do parceiro e sincronize.</td></tr>
+        <tr>
+          <td colspan="10" style="padding:1rem" class="help">
+            {% if situacao_filtro == 'entrar' %}
+              Nenhum PDV fora do BKO com faixa Excelente ou Adequado nesta competência. Sincronize as fontes e complete Match/Churn.
+            {% elif situacao_filtro == 'sair' %}
+              Nenhum participante com faixa Crítico ou Grave nesta competência.
+            {% elif situacao_filtro == 'todos' %}
+              Nenhuma avaliação nesta competência. Use “Sincronizar fontes” para gerar scorecards dos PDVs ativos.
+            {% else %}
+              Nenhum participante oficial nesta competência. Marque “Participa do Projeto BKO” no cadastro (ou use Incluir) e sincronize.
+            {% endif %}
+          </td>
+        </tr>
         {% endfor %}
       </tbody>
     </table>

@@ -29,6 +29,10 @@ from .bko_forms import (
 )
 from .bko_service import (
     PESOS,
+    SITUACAO_ENTRAR,
+    SITUACAO_LABELS,
+    SITUACAO_PARTICIPA,
+    SITUACAO_SAIR,
     anomes_atual,
     fechar_competencia,
     garantir_competencia,
@@ -38,8 +42,17 @@ from .bko_service import (
     reabrir_competencia,
     recalcular_todas,
     sincronizar_avaliacoes,
+    situacao_bko,
+    situacao_bko_label,
 )
 from .models import BkoAvaliacaoParceiro, BkoCompetencia, Parceiro
+
+_FILTROS_SITUACAO = {
+    SITUACAO_PARTICIPA,
+    SITUACAO_ENTRAR,
+    SITUACAO_SAIR,
+    "todos",
+}
 
 
 def _equipe_bko(user) -> bool:
@@ -135,14 +148,73 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             else:
                 reabrir_competencia(competencia)
                 messages.success(request, "Competência reaberta.")
+        elif action == "alterar_participacao":
+            situacao_redir = request.POST.get("situacao") or SITUACAO_PARTICIPA
+            if situacao_redir not in _FILTROS_SITUACAO:
+                situacao_redir = SITUACAO_PARTICIPA
+            pdv_id = request.POST.get("parceiro_id")
+            incluir = (request.POST.get("incluir") or "").strip() in {"1", "true", "on"}
+            visiveis_ids = set(
+                parceiros_visiveis(request.user).values_list("pk", flat=True)
+            )
+            try:
+                pdv_pk = int(pdv_id)
+            except (TypeError, ValueError):
+                pdv_pk = None
+            if pdv_pk is None or pdv_pk not in visiveis_ids:
+                messages.error(request, "PDV inválido para alterar participação.")
+            else:
+                atualizados = Parceiro.objects.filter(pk=pdv_pk).update(bko_ativo=incluir)
+                if atualizados:
+                    nome = Parceiro.objects.filter(pk=pdv_pk).values_list(
+                        "nome", flat=True
+                    ).first()
+                    if incluir:
+                        messages.success(
+                            request, f"{nome} incluído na lista oficial do Projeto BKO."
+                        )
+                    else:
+                        messages.success(
+                            request, f"{nome} removido da lista oficial do Projeto BKO."
+                        )
+                else:
+                    messages.error(request, "PDV não encontrado.")
+            return redirect(
+                f"{request.path}?anomes={competencia.anomes}&situacao={situacao_redir}"
+            )
         return redirect(f"{request.path}?anomes={competencia.anomes}")
 
+    situacao_filtro = (request.GET.get("situacao") or SITUACAO_PARTICIPA).strip()
+    if situacao_filtro not in _FILTROS_SITUACAO:
+        situacao_filtro = SITUACAO_PARTICIPA
+
     visiveis = set(parceiros_visiveis(request.user).values_list("pk", flat=True))
-    avaliacoes = list(
+    todas = list(
         competencia.avaliacoes.select_related("parceiro")
         .filter(parceiro_id__in=visiveis)
         .order_by("-aderencia_pct", "parceiro__nome")
     )
+    for av in todas:
+        sit = situacao_bko(bool(av.parceiro.bko_ativo), av.faixa)
+        av.situacao = sit
+        av.situacao_label = situacao_bko_label(sit)
+
+    contadores = {
+        SITUACAO_PARTICIPA: sum(1 for av in todas if av.parceiro.bko_ativo),
+        SITUACAO_ENTRAR: sum(1 for av in todas if av.situacao == SITUACAO_ENTRAR),
+        SITUACAO_SAIR: sum(1 for av in todas if av.situacao == SITUACAO_SAIR),
+        "todos": len(todas),
+    }
+
+    if situacao_filtro == SITUACAO_PARTICIPA:
+        avaliacoes = [av for av in todas if av.parceiro.bko_ativo]
+    elif situacao_filtro == SITUACAO_ENTRAR:
+        avaliacoes = [av for av in todas if av.situacao == SITUACAO_ENTRAR]
+    elif situacao_filtro == SITUACAO_SAIR:
+        avaliacoes = [av for av in todas if av.situacao == SITUACAO_SAIR]
+    else:
+        avaliacoes = todas
+
     competencias = BkoCompetencia.objects.order_by("-anomes")[:18]
     return render(
         request,
@@ -157,6 +229,9 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             "pesos": PESOS,
             "medias": medias_carteira(competencia),
             "label_anomes": label_anomes(competencia.anomes),
+            "situacao_filtro": situacao_filtro,
+            "contadores": contadores,
+            "situacao_labels": SITUACAO_LABELS,
         },
     )
 
