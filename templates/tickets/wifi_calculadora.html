@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Calculadora Wi-Fi · NIO ESPECIALISTA Tickets{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>Calculadora Wi-Fi</h1>
+    <p>Simule a cobertura e a posição do roteador / Mesh com a ferramenta oficial da Nio.</p>
+    <p class="help">O resultado é uma estimativa. O desempenho real depende do ambiente, dos aparelhos e da posição exata do roteador.</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:0.5rem;align-items:flex-end">
+    <a class="btn btn-primary" href="{{ wifi_calculadora_url }}" target="_blank" rel="noopener noreferrer">Abrir no site da Nio</a>
+    <a class="btn btn-secondary" href="{% url 'portal_inicio' %}">← Início</a>
+  </div>
+</div>
+
+<div class="panel" style="margin-top:1rem">
+  <div class="panel-b" style="padding:0">
+    <iframe
+      title="Calculadora de cobertura Wi-Fi da Nio"
+      src="{{ wifi_calculadora_url }}"
+      style="width:100%;min-height:78vh;border:0;display:block;background:#f8f9fa"
+      loading="lazy"
+      referrerpolicy="no-referrer-when-downgrade"
+    ></iframe>
+  </div>
+  <p class="help" style="padding:0.85rem 1rem;margin:0">
+    Se a calculadora não aparecer dentro desta página (bloqueio de iframe no site da Nio), use o botão
+    <strong>Abrir no site da Nio</strong> acima.
+  </p>
+</div>
+{% endblock %}

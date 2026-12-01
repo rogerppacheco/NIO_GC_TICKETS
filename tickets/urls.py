@@ -12,6 +12,7 @@ from . import (
     views,
     guia_views,
     reuniao_views,
+    wifi_views,
 )
 
 urlpatterns = [
@@ -131,6 +132,11 @@ urlpatterns = [
     path("abrir/formulario/", views.abrir_demanda_form, name="abrir_demanda_form"),
     path("abrir/inicio/", views.portal_parceiro, name="portal_parceiro"),
     path("abrir/contato/", views.portal_contato, name="portal_contato"),
+    path(
+        "abrir/calculadora-wifi/",
+        wifi_views.wifi_calculadora,
+        name="wifi_calculadora",
+    ),
     path("abrir/rota/", rota_views.rota_portal, name="rota_portal"),
     path("abrir/rota/api/hoje/", rota_views.rota_api_hoje, name="rota_api_hoje"),
     path("abrir/rota/api/localidades/ufs/", rota_views.rota_api_ufs, name="rota_api_ufs"),

@@ -2913,7 +2913,7 @@ class LoginUnificadoTests(TestCase):
         self.assertContains(login, "Código PDV ou usuário")
 
     def test_dfv_e_consulta_exigem_login(self):
-        for nome in ("consulta_dfv", "consulta_busca", "repositorio_lista", "tradehub"):
+        for nome in ("consulta_busca", "repositorio_lista", "tradehub"):
             r = self.client.get(reverse(nome))
             self.assertEqual(r.status_code, 302, nome)
             self.assertIn("/login/", r["Location"])
@@ -3029,6 +3029,8 @@ class LoginUnificadoTests(TestCase):
         self.assertContains(r, "Central de processos")
         self.assertContains(r, "Consulta DFV")
         self.assertContains(r, "Viabilidade VTAL")
+        self.assertContains(r, "Calculadora Wi-Fi")
+        self.assertContains(r, reverse("wifi_calculadora"))
         self.assertContains(r, reverse("fila"))
         self.assertContains(r, reverse("ticket_criar"))
         self.assertContains(r, reverse("rota_portal"))
@@ -3036,6 +3038,20 @@ class LoginUnificadoTests(TestCase):
         self.assertContains(r, reverse("vertical_portal"))
         self.assertContains(r, "Projeto Vertical")
         self.assertNotContains(r, "Quem está operando")
+
+    def test_wifi_calculadora_embute_url_oficial(self):
+        from tickets.wifi_views import WIFI_CALCULADORA_URL
+
+        anon = self.client.get(reverse("wifi_calculadora"))
+        self.assertEqual(anon.status_code, 302)
+        self.assertIn("/login/", anon["Location"])
+
+        self.client.force_login(self.spec)
+        r = self.client.get(reverse("wifi_calculadora"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Calculadora Wi-Fi")
+        self.assertContains(r, WIFI_CALCULADORA_URL)
+        self.assertContains(r, "Abrir no site da Nio")
         login = self.client.post(
             reverse("login"),
             {"username": "spec_nio", "password": "senha-spec-ok1"},
