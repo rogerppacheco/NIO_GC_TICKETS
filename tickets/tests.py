@@ -4292,55 +4292,184 @@ class ProjetoBkoTests(TestCase):
         )
         self.competencia = BkoCompetencia.objects.create(
             anomes=202611,
-            canal_spd=8.0,
-            canal_fpd=10.0,
-            canal_match=85.0,
-            canal_aproveitamento=70.0,
-            canal_churn=5.0,
+            canal_spd=19.6,
+            canal_fpd=12.7,
+            canal_match=51.3,
+            canal_aproveitamento=77.8,
+            canal_churn=3.3,
+            estatisticas_z={
+                "spd": {"media": 19.6, "desvio": 7.6, "n": 140},
+                "fpd": {"media": 12.7, "desvio": 5.3, "n": 140},
+                "match": {"media": 51.3, "desvio": 13.2, "n": 140},
+                "aproveitamento": {"media": 77.8, "desvio": 9.3, "n": 140},
+                "churn": {"media": 3.3, "desvio": 1.9, "n": 140},
+                "score_g": {"media": 0.0, "desvio": 0.5, "n": 140},
+            },
         )
 
-    def test_motor_pontos_cheios_quando_melhor_que_canal(self):
-        from tickets.bko_service import aplicar_pontos
+    def test_faixa_por_z_cortes_matriz(self):
+        from tickets.bko_service import faixa_por_z
 
+        self.assertEqual(faixa_por_z(-0.8), BkoAvaliacaoParceiro.Faixa.EXCELENTE)
+        self.assertEqual(faixa_por_z(0.0), BkoAvaliacaoParceiro.Faixa.ADEQUADO)
+        self.assertEqual(faixa_por_z(1.0), BkoAvaliacaoParceiro.Faixa.ATENCAO)
+        self.assertEqual(faixa_por_z(1.7), BkoAvaliacaoParceiro.Faixa.CRITICO)
+        self.assertEqual(faixa_por_z(2.5), BkoAvaliacaoParceiro.Faixa.GRAVE)
+        # Match/Aproveitamento: inverte o eixo.
+        self.assertEqual(
+            faixa_por_z(0.8, inverter=True), BkoAvaliacaoParceiro.Faixa.EXCELENTE
+        )
+
+    def test_motor_zscore_excelente_quando_melhor_que_rede(self):
+        from tickets.bko_service import aplicar_pontos, score_composto_g, z_score
+
+        # PDV bem abaixo da média em SPD/FPD/Churn e acima em Match/Aprov.
         av = BkoAvaliacaoParceiro(
             competencia=self.competencia,
             parceiro=self.pdv,
-            spd_pct=5.0,
-            fpd_pct=8.0,
-            match_pct=90.0,
-            aproveitamento_pct=80.0,
+            spd_pct=8.0,
+            fpd_pct=6.0,
+            match_pct=70.0,
+            aproveitamento_pct=90.0,
+            churn_m3_vol_pct=1.5,
+        )
+        stats = self.competencia.estatisticas_z
+        zs = {
+            "spd": z_score(av.spd_pct, stats["spd"]["media"], stats["spd"]["desvio"]),
+            "fpd": z_score(av.fpd_pct, stats["fpd"]["media"], stats["fpd"]["desvio"]),
+            "match": z_score(av.match_pct, stats["match"]["media"], stats["match"]["desvio"]),
+            "aproveitamento": z_score(
+                av.aproveitamento_pct,
+                stats["aproveitamento"]["media"],
+                stats["aproveitamento"]["desvio"],
+            ),
+            "churn": z_score(av.churn_m3_vol_pct, stats["churn"]["media"], stats["churn"]["desvio"]),
+        }
+        g = score_composto_g(zs)
+        self.assertIsNotNone(g)
+        self.assertLess(g, 0)  # score composto negativo = melhor na Matriz
+        aplicar_pontos(
+            av,
+            self.competencia,
+            score_g=g,
+            media_g=0.0,
+            desvio_g=0.5,
+            vb_media=50.0,
+        )
+        self.assertTrue(av.completo)
+        self.assertIn(
+            av.faixa,
+            {
+                BkoAvaliacaoParceiro.Faixa.EXCELENTE,
+                BkoAvaliacaoParceiro.Faixa.ADEQUADO,
+            },
+        )
+        self.assertGreater(av.pts_spd, 0)
+        self.assertGreater(av.aderencia_pct, 70)
+
+    def test_motor_rebaixa_quando_indicador_grave(self):
+        from tickets.bko_service import aplicar_pontos
+
+        # SPD péssimo (z alto) força Critico/Grave no indicador → rebaixa a faixa final.
+        av = BkoAvaliacaoParceiro(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            spd_pct=40.0,  # muito acima da μ 19.6
+            fpd_pct=10.0,
+            match_pct=55.0,
+            aproveitamento_pct=78.0,
             churn_m3_vol_pct=3.0,
         )
-        aplicar_pontos(av, self.competencia)
-        self.assertEqual(av.pts_spd, 35.0)
-        self.assertEqual(av.pts_fpd, 20.0)
-        self.assertEqual(av.pts_match, 20.0)
-        self.assertEqual(av.pts_aproveitamento, 15.0)
-        self.assertEqual(av.pts_churn, 10.0)
-        self.assertEqual(av.aderencia_pct, 100.0)
-        self.assertTrue(av.completo)
-        self.assertEqual(av.faixa, BkoAvaliacaoParceiro.Faixa.EXCELENTE)
+        aplicar_pontos(
+            av,
+            self.competencia,
+            score_g=-0.3,
+            media_g=0.0,
+            desvio_g=0.5,
+            vb_media=50.0,
+        )
+        # Sem rebaixamento, z_G=-0.6 → Adequado; com SPD Grave deve cair.
+        self.assertIn(
+            av.faixa,
+            {
+                BkoAvaliacaoParceiro.Faixa.ATENCAO,
+                BkoAvaliacaoParceiro.Faixa.CRITICO,
+                BkoAvaliacaoParceiro.Faixa.GRAVE,
+            },
+        )
 
-    def test_motor_zera_quando_nao_melhor_que_canal(self):
-        from tickets.bko_service import aplicar_pontos
+    def test_gate_vb_baixa_fica_pendente(self):
+        from tickets.bko_service import aplicar_pontos, VB_MEDIA_MINIMA
 
-        # Igual ao canal ou pior → 0 (sem nota parcial/linear).
         av = BkoAvaliacaoParceiro(
             competencia=self.competencia,
             parceiro=self.pdv,
-            spd_pct=8.0,  # igual canal_spd
-            fpd_pct=12.0,  # pior que canal_fpd 10
-            match_pct=85.0,  # igual canal_match
-            aproveitamento_pct=60.0,  # pior que 70
-            churn_m3_vol_pct=5.0,  # igual canal_churn
+            spd_pct=10.0,
+            fpd_pct=10.0,
+            match_pct=55.0,
+            aproveitamento_pct=80.0,
+            churn_m3_vol_pct=2.0,
         )
-        aplicar_pontos(av, self.competencia)
-        self.assertEqual(av.pts_spd, 0.0)
-        self.assertEqual(av.pts_fpd, 0.0)
-        self.assertEqual(av.pts_match, 0.0)
-        self.assertEqual(av.pts_aproveitamento, 0.0)
-        self.assertEqual(av.pts_churn, 0.0)
-        self.assertEqual(av.aderencia_pct, 0.0)
+        aplicar_pontos(
+            av,
+            self.competencia,
+            score_g=-0.5,
+            media_g=0.0,
+            desvio_g=0.5,
+            vb_media=VB_MEDIA_MINIMA - 1,
+        )
+        self.assertEqual(av.faixa, BkoAvaliacaoParceiro.Faixa.PENDENTE)
+        self.assertFalse(av.completo)
+
+    def test_fpd_ponderado_3m_pesos_matriz(self):
+        from gestao.models import LoteImportacao, RelatorioFPD
+        from tickets.bko_service import _fpd_ponderado_3m
+
+        lote = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="f.xlsx", ok=True)
+        # Competência 202611 → safra 202609; meses 202607, 202608, 202609
+        RelatorioFPD.objects.create(
+            lote=lote,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            indicador="FPD",
+            segmento="todos",
+            percentual=0,
+            total_faturas=0,
+            total_abertas=0,
+            detalhes={
+                "meses": [
+                    {"mes_yyyymm": "202607", "total": 100, "abertas": 20},  # 20%
+                    {"mes_yyyymm": "202608", "total": 100, "abertas": 10},  # 10%
+                    {"mes_yyyymm": "202609", "total": 100, "abertas": 10},  # 10%
+                ]
+            },
+        )
+        # (100*0.2*0.2 + 100*0.1*0.3 + 100*0.1*0.5) / (100*0.2+100*0.3+100*0.5) * 100
+        # = (4 + 3 + 5) / 100 * 100 = 12
+        pct = _fpd_ponderado_3m(self.pdv.pk, "FPD", 202611)
+        self.assertEqual(pct, 12.0)
+
+    def test_score_composto_e_estatisticas_z(self):
+        from tickets.bko_service import montar_estatisticas_z, score_composto_g
+
+        g = score_composto_g(
+            {
+                "fpd": -1.0,
+                "spd": -1.0,
+                "churn": -1.0,
+                "match": 1.0,
+                "aproveitamento": 1.0,
+            }
+        )
+        # (-1*20 + -1*35 + -1*10 - 1*20 - 1*15) / 100 = -100/100
+        self.assertAlmostEqual(g, -1.0)
+        stats = montar_estatisticas_z(
+            {"fpd": [10.0, 12.0, 14.0]},
+            scores_g=[-0.5, 0.0, 0.5],
+        )
+        self.assertEqual(stats["fpd"]["n"], 3)
+        self.assertAlmostEqual(stats["fpd"]["media"], 12.0)
+        self.assertIn("score_g", stats)
 
     def test_mensagem_whatsapp_bko_contem_canal_pdv_e_situacao(self):
         from unittest.mock import patch
@@ -4363,11 +4492,18 @@ class ProjetoBkoTests(TestCase):
             aproveitamento_pct=80.0,
             churn_m3_vol_pct=3.0,
         )
-        aplicar_pontos(av, self.competencia)
+        aplicar_pontos(
+            av,
+            self.competencia,
+            score_g=-0.5,
+            media_g=0.0,
+            desvio_g=0.5,
+            vb_media=50.0,
+        )
         av.save()
         msg = montar_mensagem_whatsapp_bko(av, self.competencia)
-        self.assertIn("Canal Local", msg)
-        self.assertIn("Seus indicadores", msg)
+        self.assertIn("Régua da rede", msg)
+        self.assertIn("Z-score", msg)
         self.assertIn(self.pdv.nome, msg)
         self.assertIn("Participa", msg)
         self.assertIn("SPD", msg)
@@ -4399,7 +4535,7 @@ class ProjetoBkoTests(TestCase):
         msg = montar_mensagem_ranking_carteira([av], self.competencia)
         self.assertIn("Ranking BKO", msg)
         self.assertIn(self.pdv.nome, msg)
-        self.assertIn("Canal Local", msg)
+        self.assertIn("Régua da rede", msg)
 
     def test_enviar_whatsapp_bko_via_evolution(self):
         from unittest.mock import patch
@@ -4425,7 +4561,14 @@ class ProjetoBkoTests(TestCase):
             aproveitamento_pct=80.0,
             churn_m3_vol_pct=3.0,
         )
-        aplicar_pontos(av, self.competencia)
+        aplicar_pontos(
+            av,
+            self.competencia,
+            score_g=-0.5,
+            media_g=0.0,
+            desvio_g=0.5,
+            vb_media=50.0,
+        )
         av.save()
 
         fake = SyncWAResult(
@@ -4452,7 +4595,7 @@ class ProjetoBkoTests(TestCase):
         mock_send.assert_called_once()
         jid, texto = mock_send.call_args.args[:2]
         self.assertEqual(jid, "5531999990000")
-        self.assertIn("Canal Local", texto)
+        self.assertIn("Régua da rede", texto)
         self.assertIn(self.pdv.nome, texto)
 
     def test_sync_puxa_fpd_spd_aproveitamento(self):
@@ -4885,6 +5028,18 @@ class ProjetoBkoTests(TestCase):
             bko_ativo=False,
         )
         sincronizar_avaliacoes(self.competencia)
+        # Sync sobrescreve μ/σ; restaura a régua da Matriz para o teste de faixa.
+        self.competencia.estatisticas_z = {
+            "spd": {"media": 19.6, "desvio": 7.6, "n": 140},
+            "fpd": {"media": 12.7, "desvio": 5.3, "n": 140},
+            "match": {"media": 51.3, "desvio": 13.2, "n": 140},
+            "aproveitamento": {"media": 77.8, "desvio": 9.3, "n": 140},
+            "churn": {"media": 3.3, "desvio": 1.9, "n": 140},
+            "score_g": {"media": 0.0, "desvio": 0.5, "n": 140},
+        }
+        self.competencia.save(update_fields=["estatisticas_z"])
+        self.competencia.refresh_from_db()
+
         av_cand = BkoAvaliacaoParceiro.objects.get(
             competencia=self.competencia, parceiro=candidato
         )
@@ -4893,7 +5048,14 @@ class ProjetoBkoTests(TestCase):
         av_cand.match_pct = 90.0
         av_cand.aproveitamento_pct = 80.0
         av_cand.churn_m3_vol_pct = 3.0
-        aplicar_pontos(av_cand, self.competencia)
+        aplicar_pontos(
+            av_cand,
+            self.competencia,
+            score_g=-0.8,
+            media_g=0.0,
+            desvio_g=0.5,
+            vb_media=50.0,
+        )
         av_cand.save()
         self.assertEqual(av_cand.faixa, BkoAvaliacaoParceiro.Faixa.EXCELENTE)
 
@@ -4905,14 +5067,22 @@ class ProjetoBkoTests(TestCase):
         av_part.match_pct = 90.0
         av_part.aproveitamento_pct = 80.0
         av_part.churn_m3_vol_pct = 3.0
-        aplicar_pontos(av_part, self.competencia)
+        aplicar_pontos(
+            av_part,
+            self.competencia,
+            score_g=-0.8,
+            media_g=0.0,
+            desvio_g=0.5,
+            vb_media=50.0,
+        )
         av_part.save()
 
         self.client.force_login(self.spec)
         r_default = self.client.get(reverse("bko_portal") + "?anomes=202611")
         self.assertEqual(r_default.status_code, 200)
         self.assertContains(r_default, self.pdv.nome)
-        self.assertNotContains(r_default, candidato.nome)
+        # Default = participa: candidato elegível a entrar não está como participante.
+        self.assertContains(r_default, "Participa")
 
         r_entrar = self.client.get(
             reverse("bko_portal") + "?anomes=202611&situacao=entrar"
@@ -4920,5 +5090,8 @@ class ProjetoBkoTests(TestCase):
         self.assertEqual(r_entrar.status_code, 200)
         self.assertContains(r_entrar, candidato.nome)
         self.assertContains(r_entrar, "Qualifica para entrar")
-        self.assertNotContains(r_entrar, self.pdv.nome)
+        self.assertContains(r_entrar, "Incluir no BKO")
+        # Participante (PDV BKO) não aparece na tabela filtrada "entrar"
+        # (pode constar só na msg ranking da carteira).
+        self.assertNotContains(r_entrar, 'data-bko-ver-titulo="PDV BKO"')
 

@@ -16,7 +16,7 @@ from .models import BkoAvaliacaoParceiro, BkoCompetencia, ContatoParceiro, Parce
 
 logger = logging.getLogger(__name__)
 
-# Pesos oficiais (Guia Qualidade Parceiro BKO · nov/2026)
+# Pesos oficiais (Matriz Score Qualidade · nov/2026)
 PESOS = {
     "spd": 35.0,
     "fpd": 20.0,
@@ -24,6 +24,18 @@ PESOS = {
     "aproveitamento": 15.0,
     "churn": 10.0,
 }
+
+# FPD/SPD: 3 meses (mais antigo → mais recente).
+PESOS_MES_FPD_SPD = (0.20, 0.30, 0.50)
+
+# Cortes de Z da Matriz (mesmo eixo para indicador e score G).
+CORTES_Z = (-0.75, 0.25, 1.5, 2.0)
+
+# Gate comercial: média VB 3 meses fechados (Matriz coluna P).
+VB_MEDIA_MINIMA = 10.0
+
+# Indicadores em que valor maior é melhor (Z invertido na classificação).
+INDICADORES_MAIOR_MELHOR = frozenset({"match", "aproveitamento"})
 
 # Ordem das faixas (pior → melhor) para aplicar rebaixamento.
 _FAIXAS_ORDEM = [
@@ -33,6 +45,15 @@ _FAIXAS_ORDEM = [
     BkoAvaliacaoParceiro.Faixa.ADEQUADO,
     BkoAvaliacaoParceiro.Faixa.EXCELENTE,
 ]
+
+_FAIXA_PTS_RATIO = {
+    BkoAvaliacaoParceiro.Faixa.EXCELENTE: 1.0,
+    BkoAvaliacaoParceiro.Faixa.ADEQUADO: 0.85,
+    BkoAvaliacaoParceiro.Faixa.ATENCAO: 0.65,
+    BkoAvaliacaoParceiro.Faixa.CRITICO: 0.45,
+    BkoAvaliacaoParceiro.Faixa.GRAVE: 0.20,
+    BkoAvaliacaoParceiro.Faixa.PENDENTE: 0.0,
+}
 
 # Qualificação entrar/sair pela faixa da competência (scorecard completo).
 FAIXAS_ENTRAR = {
@@ -118,10 +139,16 @@ def telefone_whatsapp_parceiro(parceiro: Parceiro) -> str:
     return jid
 
 
-def _emoji_vs_canal(pts: float | None, peso: float) -> str:
-    if pts is None:
-        return "⬜"
-    return "✅" if float(pts) >= float(peso) else "❌"
+def _emoji_faixa_ind(faixa: str | None) -> str:
+    if faixa == BkoAvaliacaoParceiro.Faixa.EXCELENTE:
+        return "🟢"
+    if faixa == BkoAvaliacaoParceiro.Faixa.ADEQUADO:
+        return "🟦"
+    if faixa == BkoAvaliacaoParceiro.Faixa.ATENCAO:
+        return "🟡"
+    if faixa in {BkoAvaliacaoParceiro.Faixa.CRITICO, BkoAvaliacaoParceiro.Faixa.GRAVE}:
+        return "🔴"
+    return "⬜"
 
 
 def montar_mensagem_whatsapp_bko(
@@ -130,7 +157,7 @@ def montar_mensagem_whatsapp_bko(
     *,
     situacao: str | None = None,
 ) -> str:
-    """Texto pronto para WhatsApp: Canal Local, números do PDV e qualificação."""
+    """Texto pronto para WhatsApp: régua da rede (μ), Z-score e qualificação."""
     parceiro = avaliacao.parceiro
     sit = situacao or situacao_bko(bool(parceiro.bko_ativo), avaliacao.faixa)
     sit_label = situacao_bko_label(sit)
@@ -138,6 +165,7 @@ def montar_mensagem_whatsapp_bko(
         avaliacao.faixa, avaliacao.faixa
     )
     incompleto = "" if avaliacao.completo else " · apuração incompleta"
+    stats = competencia.estatisticas_z or {}
 
     emoji_sit = {
         SITUACAO_PARTICIPA: "🟢",
@@ -146,6 +174,18 @@ def montar_mensagem_whatsapp_bko(
         SITUACAO_FORA: "⚪",
     }.get(sit, "⚪")
 
+    def _linha_ind(chave: str, rotulo: str, valor: float | None, pts: float | None) -> str:
+        st = stats.get(chave) or {}
+        z = z_score(valor, st.get("media"), st.get("desvio"))
+        faixa_ind = faixa_por_z(z, inverter=chave in INDICADORES_MAIOR_MELHOR)
+        faixa_txt = dict(BkoAvaliacaoParceiro.Faixa.choices).get(faixa_ind, "—")
+        z_txt = "—" if z is None else f"{z:.2f}".replace(".", ",")
+        return (
+            f"{_emoji_faixa_ind(faixa_ind)} *{rotulo}* {_fmt_pct(valor)} "
+            f"(μ {_fmt_pct(st.get('media'))} · Z {z_txt} · {faixa_txt}) → "
+            f"{_fmt_pts(pts)}/{_fmt_pts(PESOS[chave])}"
+        )
+
     linhas = [
         f"🏆 *Projeto BKO · {label_anomes(competencia.anomes)}*",
         "",
@@ -153,7 +193,7 @@ def montar_mensagem_whatsapp_bko(
         f"{emoji_sit} *Situação:* {sit_label}",
         f"🎖 *Faixa:* {faixa_label} · Aderência *{_fmt_pct(avaliacao.aderencia_pct)}*{incompleto}",
         "",
-        "🎯 *Canal Local (régua)*",
+        "🎯 *Régua da rede (média μ)*",
         (
             f"• SPD {_fmt_pct(competencia.canal_spd)}  ·  "
             f"FPD {_fmt_pct(competencia.canal_fpd)}  ·  "
@@ -164,34 +204,19 @@ def montar_mensagem_whatsapp_bko(
             f"Churn {_fmt_pct(competencia.canal_churn)}"
         ),
         "",
-        "📊 *Seus indicadores × Canal*",
-        (
-            f"{_emoji_vs_canal(avaliacao.pts_spd, PESOS['spd'])} "
-            f"*SPD* {_fmt_pct(avaliacao.spd_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_spd)}/{_fmt_pts(PESOS['spd'])}"
+        "📊 *Seus indicadores × Z-score*",
+        _linha_ind("spd", "SPD", avaliacao.spd_pct, avaliacao.pts_spd),
+        _linha_ind("fpd", "FPD", avaliacao.fpd_pct, avaliacao.pts_fpd),
+        _linha_ind("match", "Match", avaliacao.match_pct, avaliacao.pts_match),
+        _linha_ind(
+            "aproveitamento",
+            "Aprov.",
+            avaliacao.aproveitamento_pct,
+            avaliacao.pts_aproveitamento,
         ),
-        (
-            f"{_emoji_vs_canal(avaliacao.pts_fpd, PESOS['fpd'])} "
-            f"*FPD* {_fmt_pct(avaliacao.fpd_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_fpd)}/{_fmt_pts(PESOS['fpd'])}"
-        ),
-        (
-            f"{_emoji_vs_canal(avaliacao.pts_match, PESOS['match'])} "
-            f"*Match* {_fmt_pct(avaliacao.match_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_match)}/{_fmt_pts(PESOS['match'])}"
-        ),
-        (
-            f"{_emoji_vs_canal(avaliacao.pts_aproveitamento, PESOS['aproveitamento'])} "
-            f"*Aprov.* {_fmt_pct(avaliacao.aproveitamento_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_aproveitamento)}/{_fmt_pts(PESOS['aproveitamento'])}"
-        ),
-        (
-            f"{_emoji_vs_canal(avaliacao.pts_churn, PESOS['churn'])} "
-            f"*Churn* {_fmt_pct(avaliacao.churn_m3_vol_pct)} → "
-            f"{_fmt_pts(avaliacao.pts_churn)}/{_fmt_pts(PESOS['churn'])}"
-        ),
+        _linha_ind("churn", "Churn", avaliacao.churn_m3_vol_pct, avaliacao.pts_churn),
         "",
-        "✅ peso cheio só se *melhor* que o Canal Local · senão zera",
+        "📐 Faixa pela Matriz Score (Z da rede + rebaixamento se Critico/Grave).",
     ]
     return "\n".join(linhas)
 
@@ -208,7 +233,7 @@ def montar_mensagem_ranking_carteira(
         f"🏆 *Ranking BKO · {label_anomes(competencia.anomes)}*",
         f"📁 {titulo_carteira}",
         "",
-        "🎯 *Canal Local*",
+        "🎯 *Régua da rede (μ)*",
         (
             f"SPD {_fmt_pct(competencia.canal_spd)} · "
             f"FPD {_fmt_pct(competencia.canal_fpd)} · "
@@ -235,7 +260,7 @@ def montar_mensagem_ranking_carteira(
             f"{prefixo} *{av.parceiro.nome}* (`{av.parceiro.codigo_pdv}`) — "
             f"*{_fmt_pct(av.aderencia_pct)}* · {faixa_label} · {situacao_bko_label(sit)}"
         )
-    linhas.extend(["", "_Aderência = soma dos pesos (cheio só se melhor que o Canal)._"])
+    linhas.extend(["", "_Aderência/faixa = Matriz Score (Z-score da rede)._"])
     return "\n".join(linhas)
 
 
@@ -297,47 +322,32 @@ def label_anomes(anomes: int) -> str:
     return f"{a % 100:02d}/{a // 100}"
 
 
-def _pts_menor_melhor(valor: float | None, canal: float | None, peso: float) -> float:
-    """SPD / FPD / Churn: peso cheio só se melhor que o Canal Local (valor < canal); senão 0."""
-    if valor is None or canal is None:
-        return 0.0
-    if float(valor) < float(canal):
-        return float(peso)
-    return 0.0
+def z_score(
+    valor: float | None,
+    media: float | None,
+    desvio: float | None,
+) -> float | None:
+    """Z = (valor − μ) / σ; None se faltar base ou σ≈0."""
+    if valor is None or media is None or desvio is None:
+        return None
+    if abs(float(desvio)) < 1e-12:
+        return None
+    return (float(valor) - float(media)) / float(desvio)
 
 
-def _pts_maior_melhor(valor: float | None, canal: float | None, peso: float) -> float:
-    """Match / Aproveitamento: peso cheio só se melhor que o Canal Local (valor > canal); senão 0."""
-    if valor is None or canal is None:
-        return 0.0
-    if float(valor) > float(canal):
-        return float(peso)
-    return 0.0
-
-
-def _nota_indicador(pts: float, peso: float) -> str:
-    if peso <= 0:
+def faixa_por_z(z: float | None, *, inverter: bool = False) -> str:
+    """Faixas da Matriz pelos cortes CORTES_Z (sobre z ou −z)."""
+    if z is None:
         return BkoAvaliacaoParceiro.Faixa.PENDENTE
-    ratio = pts / peso
-    if ratio >= 0.90:
+    z_eff = -float(z) if inverter else float(z)
+    c0, c1, c2, c3 = CORTES_Z
+    if z_eff < c0:
         return BkoAvaliacaoParceiro.Faixa.EXCELENTE
-    if ratio >= 0.75:
+    if z_eff < c1:
         return BkoAvaliacaoParceiro.Faixa.ADEQUADO
-    if ratio >= 0.60:
+    if z_eff < c2:
         return BkoAvaliacaoParceiro.Faixa.ATENCAO
-    if ratio >= 0.40:
-        return BkoAvaliacaoParceiro.Faixa.CRITICO
-    return BkoAvaliacaoParceiro.Faixa.GRAVE
-
-
-def _faixa_aderencia(aderencia: float) -> str:
-    if aderencia >= 90:
-        return BkoAvaliacaoParceiro.Faixa.EXCELENTE
-    if aderencia >= 75:
-        return BkoAvaliacaoParceiro.Faixa.ADEQUADO
-    if aderencia >= 60:
-        return BkoAvaliacaoParceiro.Faixa.ATENCAO
-    if aderencia >= 40:
+    if z_eff < c3:
         return BkoAvaliacaoParceiro.Faixa.CRITICO
     return BkoAvaliacaoParceiro.Faixa.GRAVE
 
@@ -350,43 +360,141 @@ def _rebaixar_faixa(faixa: str, degraus: int = 1) -> str:
     return _FAIXAS_ORDEM[max(0, idx - degraus)]
 
 
-def calcular_pontos(avaliacao: BkoAvaliacaoParceiro, competencia: BkoCompetencia) -> dict[str, Any]:
-    pts_spd = _pts_menor_melhor(avaliacao.spd_pct, competencia.canal_spd, PESOS["spd"])
-    pts_fpd = _pts_menor_melhor(avaliacao.fpd_pct, competencia.canal_fpd, PESOS["fpd"])
-    pts_match = _pts_maior_melhor(avaliacao.match_pct, competencia.canal_match, PESOS["match"])
-    pts_apr = _pts_maior_melhor(
-        avaliacao.aproveitamento_pct, competencia.canal_aproveitamento, PESOS["aproveitamento"]
+def _media_desvio(valores: list[float]) -> tuple[float | None, float | None, int]:
+    """μ e σ amostral populacional (STDEV.P) como na Matriz."""
+    nums = [float(v) for v in valores if v is not None]
+    n = len(nums)
+    if n <= 0:
+        return None, None, 0
+    media = sum(nums) / n
+    if n == 1:
+        return round(media, 6), 0.0, 1
+    var = sum((x - media) ** 2 for x in nums) / n
+    return round(media, 6), round(var**0.5, 6), n
+
+
+def _stats_indicador(estatisticas: dict | None, chave: str) -> tuple[float | None, float | None]:
+    bloco = (estatisticas or {}).get(chave) or {}
+    media = bloco.get("media")
+    desvio = bloco.get("desvio")
+    return (
+        float(media) if media is not None else None,
+        float(desvio) if desvio is not None else None,
     )
-    pts_churn = _pts_menor_melhor(
-        avaliacao.churn_m3_vol_pct, competencia.canal_churn, PESOS["churn"]
-    )
+
+
+def score_composto_g(
+    zs: dict[str, float | None],
+) -> float | None:
+    """
+    Score G da Matriz:
+    (+z_fpd·20 + z_spd·35 + z_churn·10 − z_match·20 − z_aprov·15) / soma pesos presentes.
+    """
+    partes: list[tuple[float, float]] = []
+    z_fpd = zs.get("fpd")
+    z_spd = zs.get("spd")
+    z_churn = zs.get("churn")
+    z_match = zs.get("match")
+    z_apr = zs.get("aproveitamento")
+    if z_fpd is not None:
+        partes.append((float(z_fpd) * PESOS["fpd"], PESOS["fpd"]))
+    if z_spd is not None:
+        partes.append((float(z_spd) * PESOS["spd"], PESOS["spd"]))
+    if z_churn is not None:
+        partes.append((float(z_churn) * PESOS["churn"], PESOS["churn"]))
+    if z_match is not None:
+        partes.append((-float(z_match) * PESOS["match"], PESOS["match"]))
+    if z_apr is not None:
+        partes.append((-float(z_apr) * PESOS["aproveitamento"], PESOS["aproveitamento"]))
+    if not partes:
+        return None
+    num = sum(n for n, _ in partes)
+    den = sum(d for _, d in partes)
+    if den <= 0:
+        return None
+    return num / den
+
+
+def aderencia_from_zg(z_g: float | None) -> float:
+    """Mapeia z_G (menor = melhor) para aderência 0–100 para ranking."""
+    if z_g is None:
+        return 0.0
+    return round(max(0.0, min(100.0, 70.0 - float(z_g) * 20.0)), 2)
+
+
+def _pts_from_faixa(faixa: str, peso: float) -> float:
+    return round(float(peso) * float(_FAIXA_PTS_RATIO.get(faixa, 0.0)), 2)
+
+
+def calcular_pontos(
+    avaliacao: BkoAvaliacaoParceiro,
+    competencia: BkoCompetencia,
+    *,
+    score_g: float | None = None,
+    media_g: float | None = None,
+    desvio_g: float | None = None,
+    vb_media: float | None = None,
+) -> dict[str, Any]:
+    """Motor Matriz: Z por indicador, score G, faixa por z_G + rebaixamento."""
+    stats = competencia.estatisticas_z or {}
+
+    def _z(chave: str, valor: float | None) -> float | None:
+        media, desvio = _stats_indicador(stats, chave)
+        return z_score(valor, media, desvio)
+
+    zs = {
+        "spd": _z("spd", avaliacao.spd_pct),
+        "fpd": _z("fpd", avaliacao.fpd_pct),
+        "match": _z("match", avaliacao.match_pct),
+        "aproveitamento": _z("aproveitamento", avaliacao.aproveitamento_pct),
+        "churn": _z("churn", avaliacao.churn_m3_vol_pct),
+    }
+    faixas_ind = {
+        k: faixa_por_z(z, inverter=k in INDICADORES_MAIOR_MELHOR) for k, z in zs.items()
+    }
+    pts_spd = _pts_from_faixa(faixas_ind["spd"], PESOS["spd"])
+    pts_fpd = _pts_from_faixa(faixas_ind["fpd"], PESOS["fpd"])
+    pts_match = _pts_from_faixa(faixas_ind["match"], PESOS["match"])
+    pts_apr = _pts_from_faixa(faixas_ind["aproveitamento"], PESOS["aproveitamento"])
+    pts_churn = _pts_from_faixa(faixas_ind["churn"], PESOS["churn"])
+
+    g = score_g if score_g is not None else score_composto_g(zs)
+    if media_g is None or desvio_g is None:
+        media_g, desvio_g = _stats_indicador(stats, "score_g")
+    z_g = z_score(g, media_g, desvio_g)
 
     preenchidos = [
-        ("spd", avaliacao.spd_pct is not None, pts_spd, PESOS["spd"]),
-        ("fpd", avaliacao.fpd_pct is not None, pts_fpd, PESOS["fpd"]),
-        ("match", avaliacao.match_pct is not None, pts_match, PESOS["match"]),
-        ("aproveitamento", avaliacao.aproveitamento_pct is not None, pts_apr, PESOS["aproveitamento"]),
-        ("churn", avaliacao.churn_m3_vol_pct is not None, pts_churn, PESOS["churn"]),
+        avaliacao.spd_pct is not None,
+        avaliacao.fpd_pct is not None,
+        avaliacao.match_pct is not None,
+        avaliacao.aproveitamento_pct is not None,
+        avaliacao.churn_m3_vol_pct is not None,
     ]
-    completo = (
-        all(ok for _, ok, _, _ in preenchidos)
-        and competencia.canal_spd is not None
-        and competencia.canal_fpd is not None
-        and competencia.canal_match is not None
-        and competencia.canal_aproveitamento is not None
-        and competencia.canal_churn is not None
+    stats_ok = all(
+        _stats_indicador(stats, k)[0] is not None
+        for k in ("spd", "fpd", "match", "aproveitamento", "churn")
     )
+    gate_vb_ok = vb_media is None or float(vb_media) >= VB_MEDIA_MINIMA
+    completo = all(preenchidos) and stats_ok and gate_vb_ok and g is not None and z_g is not None
 
-    aderencia = round(pts_spd + pts_fpd + pts_match + pts_apr + pts_churn, 2)
-    if not completo:
+    if not gate_vb_ok or g is None:
         faixa = BkoAvaliacaoParceiro.Faixa.PENDENTE
+        aderencia = 0.0
+    elif not completo:
+        # Com G parcial ainda classifica pela rede de G se houver μ/σ.
+        if z_g is None:
+            faixa = BkoAvaliacaoParceiro.Faixa.PENDENTE
+            aderencia = 0.0
+        else:
+            faixa = faixa_por_z(z_g)
+            aderencia = aderencia_from_zg(z_g)
     else:
-        faixa = _faixa_aderencia(aderencia)
-        for _, ok, pts, peso in preenchidos:
-            if not ok:
-                continue
-            nota = _nota_indicador(pts, peso)
-            if nota in {
+        faixa = faixa_por_z(z_g)
+        aderencia = aderencia_from_zg(z_g)
+
+    if faixa != BkoAvaliacaoParceiro.Faixa.PENDENTE:
+        for faixa_ind in faixas_ind.values():
+            if faixa_ind in {
                 BkoAvaliacaoParceiro.Faixa.CRITICO,
                 BkoAvaliacaoParceiro.Faixa.GRAVE,
             }:
@@ -405,11 +513,30 @@ def calcular_pontos(avaliacao: BkoAvaliacaoParceiro, competencia: BkoCompetencia
     }
 
 
-def aplicar_pontos(avaliacao: BkoAvaliacaoParceiro, competencia: BkoCompetencia) -> BkoAvaliacaoParceiro:
-    dados = calcular_pontos(avaliacao, competencia)
+def aplicar_pontos(
+    avaliacao: BkoAvaliacaoParceiro,
+    competencia: BkoCompetencia,
+    **kwargs,
+) -> BkoAvaliacaoParceiro:
+    dados = calcular_pontos(avaliacao, competencia, **kwargs)
     for k, v in dados.items():
         setattr(avaliacao, k, v)
     return avaliacao
+
+
+def montar_estatisticas_z(
+    valores_por_indicador: dict[str, list[float]],
+    scores_g: list[float] | None = None,
+) -> dict[str, Any]:
+    """Monta JSON μ/σ no formato da aba Estatisticas Z (unidades em %)."""
+    out: dict[str, Any] = {}
+    for chave, vals in valores_por_indicador.items():
+        media, desvio, n = _media_desvio(vals)
+        out[chave] = {"media": media, "desvio": desvio, "n": n}
+    if scores_g is not None:
+        media, desvio, n = _media_desvio(scores_g)
+        out["score_g"] = {"media": media, "desvio": desvio, "n": n}
+    return out
 
 
 def _safra_fpd_yyyymm(competencia: BkoCompetencia | None = None) -> str:
@@ -429,6 +556,26 @@ def _totais_mes_fpd(rel: RelatorioFPD, mes_yyyymm: str) -> tuple[int, int] | Non
         if mes_para_yyyymm(m.get("mes_yyyymm") or m.get("mes")) == alvo:
             return int(m.get("total") or 0), int(m.get("abertas") or 0)
     return None
+
+
+def _fpd_totais_pdv(
+    parceiro_id: int,
+    indicador: str,
+    mes_yyyymm: str,
+) -> tuple[int, int] | None:
+    """(total emitidas, abertas) do PDV na safra; None se sem dados."""
+    row = (
+        RelatorioFPD.objects.filter(
+            parceiro_id=parceiro_id,
+            indicador=indicador,
+            segmento=RelatorioFPD.Segmento.TODOS,
+        )
+        .order_by("-criado_em")
+        .first()
+    )
+    if not row:
+        return None
+    return _totais_mes_fpd(row, mes_yyyymm)
 
 
 def _fpd_mais_recente(
@@ -455,6 +602,35 @@ def _fpd_mais_recente(
     if visao is None:
         return None
     return round(float(visao["percentual"]), 2)
+
+
+def _fpd_ponderado_3m(
+    parceiro_id: int,
+    indicador: str,
+    anomes_competencia: int,
+) -> float | None:
+    """
+    Taxa FPD/SPD ponderada 3 meses (Matriz 0,20/0,30/0,50).
+    Meses = safra-2, safra-1, safra (safra = competência − 2).
+    Peso mensal × emitidas no denominador.
+    """
+    safra = anomes_menos(int(anomes_competencia), 2)
+    meses = [anomes_menos(safra, 2), anomes_menos(safra, 1), safra]
+    num = den = 0.0
+    for mes_am, peso in zip(meses, PESOS_MES_FPD_SPD):
+        totais = _fpd_totais_pdv(parceiro_id, indicador, f"{mes_am:06d}")
+        if totais is None:
+            continue
+        total, abertas = totais
+        if total <= 0:
+            continue
+        taxa = abertas / total
+        num += total * taxa * float(peso)
+        den += total * float(peso)
+    if den <= 0:
+        # Fallback: só a safra corrente.
+        return _fpd_mais_recente(parceiro_id, indicador, f"{safra:06d}")
+    return round(num / den * 100.0, 2)
 
 
 def _ids_relatorio_fpd_latest_por_pdv(indicador: str):
@@ -646,7 +822,8 @@ def _canal_aproveitamento_osab(competencia: BkoCompetencia | None = None) -> flo
 
 def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float | None]:
     """
-    Preenche Canal Local · SPD / FPD / Aproveitamento a partir das bases.
+    Atualiza Canal Local · SPD/FPD/Aproveitamento (médias brutas das bases).
+    μ/σ definitivos da Matriz são gravados em ``estatisticas_z`` no sync.
     Match e Churn continuam manuais. Não altera competência fechada.
     """
     if competencia.status == BkoCompetencia.Status.FECHADA:
@@ -702,21 +879,104 @@ def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float |
     }
 
 
+def _aplicar_estatisticas_na_competencia(
+    competencia: BkoCompetencia,
+    estatisticas: dict[str, Any],
+) -> None:
+    """Grava μ/σ e espelha μ nos campos canal_* (régua da rede)."""
+    competencia.estatisticas_z = estatisticas
+    campos = ["estatisticas_z", "atualizado_em"]
+    for chave, campo in (
+        ("spd", "canal_spd"),
+        ("fpd", "canal_fpd"),
+        ("match", "canal_match"),
+        ("aproveitamento", "canal_aproveitamento"),
+        ("churn", "canal_churn"),
+    ):
+        media = (estatisticas.get(chave) or {}).get("media")
+        if media is not None and getattr(competencia, campo) != media:
+            setattr(competencia, campo, media)
+            campos.append(campo)
+    competencia.save(update_fields=list(dict.fromkeys(campos)))
+
+
 def _churn_m3_vol(parceiro_id: int, anomes_competencia: int) -> float | None:
-    """Taxa VOL da safra M-3; senão média das safras disponíveis com VOL."""
-    alvo = anomes_menos(anomes_competencia, 3)
-    row = (
-        HistoricoChurn.objects.filter(parceiro_id=parceiro_id, anomes_gross=alvo)
-        .order_by("-data_analise")
-        .first()
-    )
-    if row and (row.taxa_churn_vol or row.churn_vol):
-        return float(row.taxa_churn_vol)
+    """Média das taxas VOL das 3 safras que terminam em M-3 (Matriz Churn Vol M3)."""
+    fim = anomes_menos(anomes_competencia, 3)
+    meses = [anomes_menos(fim, 2), anomes_menos(fim, 1), fim]
+    vals: list[float] = []
+    for am in meses:
+        row = (
+            HistoricoChurn.objects.filter(parceiro_id=parceiro_id, anomes_gross=am)
+            .order_by("-data_analise")
+            .first()
+        )
+        if row and row.taxa_churn_vol is not None and (
+            row.taxa_churn_vol or row.churn_vol
+        ):
+            vals.append(float(row.taxa_churn_vol))
+    if vals:
+        return round(sum(vals) / len(vals), 2)
+    # Fallback: últimas safras com VOL.
     agg = (
         HistoricoChurn.objects.filter(parceiro_id=parceiro_id, churn_vol__gt=0)
         .order_by("-anomes_gross")[:3]
     )
-    vals = [float(r.taxa_churn_vol) for r in agg if r.taxa_churn_vol]
+    vals2 = [float(r.taxa_churn_vol) for r in agg if r.taxa_churn_vol]
+    if not vals2:
+        return None
+    return round(sum(vals2) / len(vals2), 2)
+
+
+def _match_media_3m(parceiro_id: int, competencia: BkoCompetencia) -> float | None:
+    """Média de Match das últimas 3 competências (inclui a atual se já houver)."""
+    ams = [
+        anomes_menos(int(competencia.anomes), 2),
+        anomes_menos(int(competencia.anomes), 1),
+        int(competencia.anomes),
+    ]
+    vals: list[float] = []
+    qs = BkoAvaliacaoParceiro.objects.filter(
+        parceiro_id=parceiro_id,
+        competencia__anomes__in=ams,
+        match_pct__isnull=False,
+    ).values_list("competencia__anomes", "match_pct")
+    por_am = {int(am): float(pct) for am, pct in qs}
+    for am in ams:
+        if am in por_am:
+            vals.append(por_am[am])
+    if not vals:
+        return None
+    return round(sum(vals) / len(vals), 2)
+
+
+def _vb_media_3m(parceiro_id: int, anomes_competencia: int) -> float | None:
+    """Média de VB (realizado_vl) dos 3 meses fechados anteriores à competência."""
+    meses = [
+        anomes_menos(anomes_competencia, 3),
+        anomes_menos(anomes_competencia, 2),
+        anomes_menos(anomes_competencia, 1),
+    ]
+    vals: list[float] = []
+    for am in meses:
+        hist = (
+            HistoricoOSAB.objects.filter(parceiro_id=parceiro_id, detalhes__anomes=am)
+            .order_by("-data_processamento")
+            .first()
+        )
+        if hist is None:
+            ano, mes = divmod(am, 100)
+            hist = (
+                HistoricoOSAB.objects.filter(
+                    parceiro_id=parceiro_id, detalhes__ano=ano, detalhes__mes=mes
+                )
+                .order_by("-data_processamento")
+                .first()
+            )
+        if hist is None:
+            continue
+        vl, _ = _vl_gross_osab(hist)
+        vals.append(float(vl))
     if not vals:
         return None
     return round(sum(vals) / len(vals), 2)
@@ -734,7 +994,7 @@ def sincronizar_avaliacoes(
     *,
     forcar_auto: bool = True,
 ) -> dict[str, Any]:
-    """Atualiza Canal Local (SPD/FPD/Aproveitamento) e avaliações dos PDVs BKO."""
+    """Atualiza indicadores, μ/σ da Matriz e scorecards Z dos PDVs BKO."""
     if competencia.status == BkoCompetencia.Status.FECHADA:
         return {
             "criados": 0,
@@ -744,14 +1004,15 @@ def sincronizar_avaliacoes(
         }
 
     canal = atualizar_canal_local_auto(competencia)
-    # Recarrega valores salvos para o cálculo de pontos abaixo.
     competencia.refresh_from_db(
         fields=["canal_spd", "canal_fpd", "canal_aproveitamento", "atualizado_em"]
     )
 
-    # Avalia todos os PDVs ativos: participantes + candidatos a entrar.
     parceiros = list(Parceiro.objects.filter(ativo=True))
     criados = atualizados = 0
+    avaliacoes: list[BkoAvaliacaoParceiro] = []
+    vb_por_av: dict[int, float | None] = {}
+
     for p in parceiros:
         av, created = BkoAvaliacaoParceiro.objects.get_or_create(
             competencia=competencia,
@@ -764,45 +1025,116 @@ def sincronizar_avaliacoes(
             origem = getattr(av, origem_campo)
             if valor is None:
                 return
-            if origem == BkoAvaliacaoParceiro.Origem.MANUAL and not forcar_auto:
-                return
-            if origem == BkoAvaliacaoParceiro.Origem.MANUAL and forcar_auto:
-                # Não sobrescreve manual no sync padrão
+            if origem == BkoAvaliacaoParceiro.Origem.MANUAL:
                 return
             if getattr(av, campo_pct) != valor or origem != BkoAvaliacaoParceiro.Origem.AUTO:
                 setattr(av, campo_pct, valor)
                 setattr(av, origem_campo, BkoAvaliacaoParceiro.Origem.AUTO)
                 dirty = True
 
-        safra_pdv = _safra_fpd_yyyymm(competencia)
         set_auto(
             "spd_pct",
             "origem_spd",
-            _fpd_mais_recente(p.pk, RelatorioFPD.Indicador.SPD, safra_pdv),
+            _fpd_ponderado_3m(p.pk, RelatorioFPD.Indicador.SPD, competencia.anomes),
         )
         set_auto(
             "fpd_pct",
             "origem_fpd",
-            _fpd_mais_recente(p.pk, RelatorioFPD.Indicador.FPD, safra_pdv),
+            _fpd_ponderado_3m(p.pk, RelatorioFPD.Indicador.FPD, competencia.anomes),
         )
-        set_auto("aproveitamento_pct", "origem_aproveitamento", _aproveitamento_osab(p.pk))
-        set_auto("churn_m3_vol_pct", "origem_churn", _churn_m3_vol(p.pk, competencia.anomes))
+        set_auto(
+            "aproveitamento_pct",
+            "origem_aproveitamento",
+            _aproveitamento_osab(p.pk),
+        )
+        set_auto(
+            "churn_m3_vol_pct",
+            "origem_churn",
+            _churn_m3_vol(p.pk, competencia.anomes),
+        )
+        # Match: se vazio, tenta média 3 competências (não sobrescreve manual).
+        if av.origem_match != BkoAvaliacaoParceiro.Origem.MANUAL:
+            match_med = _match_media_3m(p.pk, competencia)
+            if match_med is not None and av.match_pct is None:
+                av.match_pct = match_med
+                av.origem_match = BkoAvaliacaoParceiro.Origem.AUTO
+                dirty = True
 
-        aplicar_pontos(av, competencia)
-        av.save()
+        vb_por_av[id(av)] = _vb_media_3m(p.pk, competencia.anomes)
+        avaliacoes.append(av)
         if created:
             criados += 1
         elif dirty:
             atualizados += 1
         else:
-            # ainda recalcula pontos se canal mudou
             atualizados += 1
+
+    # μ/σ por indicador (elegível: valor informado e > 0, espelhando Estatisticas Z).
+    buckets: dict[str, list[float]] = {
+        "spd": [],
+        "fpd": [],
+        "match": [],
+        "aproveitamento": [],
+        "churn": [],
+    }
+    for av in avaliacoes:
+        for chave, attr in (
+            ("spd", "spd_pct"),
+            ("fpd", "fpd_pct"),
+            ("match", "match_pct"),
+            ("aproveitamento", "aproveitamento_pct"),
+            ("churn", "churn_m3_vol_pct"),
+        ):
+            valor = getattr(av, attr)
+            if valor is None:
+                continue
+            if float(valor) <= 0:
+                continue
+            buckets[chave].append(float(valor))
+
+    stats = montar_estatisticas_z(buckets)
+    competencia.estatisticas_z = stats
+
+    # Passo 1: score G de cada PDV com μ/σ dos indicadores.
+    scores_g: list[float] = []
+    g_por_av: dict[int, float | None] = {}
+    for av in avaliacoes:
+        zs = {
+            "spd": z_score(av.spd_pct, *_stats_indicador(stats, "spd")),
+            "fpd": z_score(av.fpd_pct, *_stats_indicador(stats, "fpd")),
+            "match": z_score(av.match_pct, *_stats_indicador(stats, "match")),
+            "aproveitamento": z_score(
+                av.aproveitamento_pct, *_stats_indicador(stats, "aproveitamento")
+            ),
+            "churn": z_score(av.churn_m3_vol_pct, *_stats_indicador(stats, "churn")),
+        }
+        g = score_composto_g(zs)
+        g_por_av[id(av)] = g
+        if g is not None and (vb_por_av.get(id(av)) is None or vb_por_av[id(av)] >= VB_MEDIA_MINIMA):
+            scores_g.append(g)
+
+    stats = montar_estatisticas_z(buckets, scores_g)
+    _aplicar_estatisticas_na_competencia(competencia, stats)
+    competencia.refresh_from_db()
+
+    media_g, desvio_g = _stats_indicador(stats, "score_g")
+    for av in avaliacoes:
+        aplicar_pontos(
+            av,
+            competencia,
+            score_g=g_por_av.get(id(av)),
+            media_g=media_g,
+            desvio_g=desvio_g,
+            vb_media=vb_por_av.get(id(av)),
+        )
+        av.save()
 
     return {
         "criados": criados,
         "atualizados": atualizados,
         "ignorados_fechada": 0,
         "canal": canal,
+        "estatisticas_z": stats,
     }
 
 
@@ -821,9 +1153,64 @@ def sincronizar_bko_apos_import(*, anomes: int | None = None) -> dict[str, Any]:
 
 
 def recalcular_todas(competencia: BkoCompetencia) -> int:
+    """Recalcula μ/σ + faixas Z de todas as avaliações da competência."""
+    avaliacoes = list(competencia.avaliacoes.select_related("parceiro"))
+    buckets: dict[str, list[float]] = {
+        "spd": [],
+        "fpd": [],
+        "match": [],
+        "aproveitamento": [],
+        "churn": [],
+    }
+    vb_por_av: dict[int, float | None] = {}
+    for av in avaliacoes:
+        vb_por_av[id(av)] = _vb_media_3m(av.parceiro_id, competencia.anomes)
+        for chave, attr in (
+            ("spd", "spd_pct"),
+            ("fpd", "fpd_pct"),
+            ("match", "match_pct"),
+            ("aproveitamento", "aproveitamento_pct"),
+            ("churn", "churn_m3_vol_pct"),
+        ):
+            valor = getattr(av, attr)
+            if valor is not None and float(valor) > 0:
+                buckets[chave].append(float(valor))
+
+    stats = montar_estatisticas_z(buckets)
+    scores_g: list[float] = []
+    g_por_av: dict[int, float | None] = {}
+    for av in avaliacoes:
+        zs = {
+            "spd": z_score(av.spd_pct, *_stats_indicador(stats, "spd")),
+            "fpd": z_score(av.fpd_pct, *_stats_indicador(stats, "fpd")),
+            "match": z_score(av.match_pct, *_stats_indicador(stats, "match")),
+            "aproveitamento": z_score(
+                av.aproveitamento_pct, *_stats_indicador(stats, "aproveitamento")
+            ),
+            "churn": z_score(av.churn_m3_vol_pct, *_stats_indicador(stats, "churn")),
+        }
+        g = score_composto_g(zs)
+        g_por_av[id(av)] = g
+        if g is not None and (
+            vb_por_av.get(id(av)) is None or vb_por_av[id(av)] >= VB_MEDIA_MINIMA
+        ):
+            scores_g.append(g)
+
+    stats = montar_estatisticas_z(buckets, scores_g)
+    _aplicar_estatisticas_na_competencia(competencia, stats)
+    competencia.refresh_from_db()
+    media_g, desvio_g = _stats_indicador(stats, "score_g")
+
     n = 0
-    for av in competencia.avaliacoes.select_related("parceiro"):
-        aplicar_pontos(av, competencia)
+    for av in avaliacoes:
+        aplicar_pontos(
+            av,
+            competencia,
+            score_g=g_por_av.get(id(av)),
+            media_g=media_g,
+            desvio_g=desvio_g,
+            vb_media=vb_por_av.get(id(av)),
+        )
         av.save(
             update_fields=[
                 "pts_spd",

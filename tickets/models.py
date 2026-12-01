@@ -1615,6 +1615,11 @@ class BkoCompetencia(models.Model):
         "Canal Local · Aproveitamento %", null=True, blank=True
     )
     canal_churn = models.FloatField("Canal Local · Churn M3 Vol %", null=True, blank=True)
+    estatisticas_z = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="μ/σ da rede por indicador (Matriz Score Qualidade) e do score G.",
+    )
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
     fechado_em = models.DateTimeField(null=True, blank=True)
