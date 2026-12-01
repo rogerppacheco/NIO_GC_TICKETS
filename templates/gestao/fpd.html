@@ -20,6 +20,17 @@
       <button class="btn btn-primary" type="submit">Importar FPD</button>
       <button class="btn btn-secondary" type="submit" name="action" value="reprocessar_cidades" formnovalidate>Reprocessar Cidades</button>
     </form>
+    {% if lote_pendente_fpd %}
+    <p class="help" style="margin:0.4rem 0 0;color:var(--warn,#b45309)">
+      Importação em andamento: <strong>{{ lote_pendente_fpd.arquivo_nome }}</strong>
+      ({{ lote_pendente_fpd.resumo.status|default:"enfileirado" }}) · {{ lote_pendente_fpd.criado_em|date:"d/m/Y H:i" }}.
+      Usa só os últimos 3 meses de vencimento.
+    </p>
+    {% elif ultimo_lote_fpd and ultimo_lote_fpd.ok and ultimo_lote_fpd.resumo.aviso %}
+    <p class="help" style="margin:0.4rem 0 0">Último import: {{ ultimo_lote_fpd.resumo.aviso }}</p>
+    {% elif ultimo_lote_fpd and not ultimo_lote_fpd.ok and ultimo_lote_fpd.erro %}
+    <p class="help" style="margin:0.4rem 0 0;color:#b91c1c">Falha no FPD: {{ ultimo_lote_fpd.erro|truncatechars:200 }}</p>
+    {% endif %}
     {% endif %}
 
     <form method="get" class="fpd-pick">

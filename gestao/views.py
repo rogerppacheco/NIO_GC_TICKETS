@@ -128,7 +128,6 @@ from .pipelines.fpd import (
     ROTULO_INDICADOR,
     ROTULO_SEGMENTO,
     SEGMENTOS,
-    processar_fpd,
 )
 from .pipelines.gdp import processar_gdp
 from .pipelines.metas import processar_metas
@@ -1361,23 +1360,25 @@ def importar_fpd_view(request: HttpRequest) -> HttpResponse:
     form = UploadBaseForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
         arquivo = form.cleaned_data["arquivo"]
-        lote = _lote(request, LoteImportacao.Tipo.FPD, arquivo.name, True, {})
         try:
-            resumo = processar_fpd(arquivo, arquivo.name, lote)
-            lote.resumo = resumo
-            lote.save(update_fields=["resumo"])
-            n_rel = resumo.get("relatorios") or resumo["pdvs"]
+            from gestao.tasks import enfileirar_importacao_fpd
+
+            lote = enfileirar_importacao_fpd(
+                arquivo=arquivo,
+                nome_arquivo=arquivo.name,
+                user=request.user,
+                gerencia=_gerencia_lote(request),
+            )
             messages.success(
                 request,
-                f"FPD processado: {resumo['pdvs']} PDV(s), {n_rel} relatório(s) "
-                f"(FPD/SPD/TPD · Todos/Varejo/Empresarial).",
+                f"FPD enfileirado: {lote.arquivo_nome}. "
+                "Processamento em segundo plano (janela = últimos 3 meses de vencimento). "
+                "Atualize a página em alguns minutos para ver PDVs/relatórios.",
             )
             return _voltar(request, "gestao_fpd", extra=_fpd_extra(request))
         except Exception as exc:
-            lote.ok = False
-            lote.erro = str(exc)
-            lote.save(update_fields=["ok", "erro"])
-            messages.error(request, f"Falha ao importar FPD: {exc}")
+            _lote(request, LoteImportacao.Tipo.FPD, arquivo.name, False, {}, str(exc))
+            messages.error(request, f"Falha ao enfileirar FPD: {exc}")
     return _render_fpd(request, form)
 
 
@@ -1624,6 +1625,20 @@ def _render_fpd(request, form=None) -> HttpResponse:
             "pode_enviar": _pode_enviar(request),
             "pode_email": _pode_email_fpd(request),
             "ultima_importacao": _ultimo_lote_ok(LoteImportacao.Tipo.FPD, request),
+            "lote_pendente_fpd": (
+                LoteImportacao.objects.filter(
+                    tipo=LoteImportacao.Tipo.FPD,
+                    ok=False,
+                    resumo__status__in=["enfileirado", "processando"],
+                )
+                .order_by("-criado_em")
+                .first()
+            ),
+            "ultimo_lote_fpd": (
+                LoteImportacao.objects.filter(tipo=LoteImportacao.Tipo.FPD)
+                .order_by("-criado_em")
+                .first()
+            ),
         },
     )
 

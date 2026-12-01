@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from unittest import skipUnless
@@ -1297,11 +1297,30 @@ class FpdChurnTests(TestCase):
         lote = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="f.xlsx", ok=True)
         resumo = processar_fpd(arquivo, "f.xlsx", lote)
         self.assertEqual(resumo["pdvs"], 1)
+        self.assertEqual(resumo["linhas_arquivo"], 1)
+        self.assertEqual(resumo["linhas_janela"], 1)
         rel = RelatorioFPD.objects.get(parceiro=self.pdv)
         self.assertEqual(rel.total_abertas, 1)
         self.assertIn("Relatório FPD", rel.mensagem)
         self.assertIn("📊", rel.mensagem)
         self.assertIn("🗓️", rel.mensagem)
+
+    def test_fpd_ignora_fora_janela_com_aviso(self):
+        mes_ok = timezone.localdate().strftime("%m/%Y")
+        mes_velho = (timezone.localdate().replace(day=1) - timedelta(days=120)).strftime("%m/%Y")
+        arquivo = _xlsx(
+            [
+                ["APOLO", mes_ok, "Aberta", "15 a 30 Dias", "FPD"],
+                ["APOLO", mes_velho, "Aberta", "15 a 30 Dias", "FPD"],
+            ],
+            ["APELIDO", "REF_VENCTO", "SITUACAO_FATURA_MENSAL", "FAIXA", "INDICADOR"],
+        )
+        lote = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="janela.xlsx", ok=True)
+        resumo = processar_fpd(arquivo, "janela.xlsx", lote)
+        self.assertEqual(resumo["linhas_arquivo"], 2)
+        self.assertEqual(resumo["linhas_janela"], 1)
+        self.assertIn("fora da janela", resumo["aviso"])
+        self.assertEqual(RelatorioFPD.objects.get(parceiro=self.pdv).total_faturas, 1)
 
     def test_fpd_formato_bi(self):
         anomes = float(timezone.localdate().strftime("%Y%m"))

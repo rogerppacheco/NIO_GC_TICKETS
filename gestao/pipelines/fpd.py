@@ -238,6 +238,17 @@ def _criar_relatorio(
         f"📌 *{consolidado}:* {perc_pdv:.2f}% (Abertas: {total_ab} / Total: {total_fat})"
     )
     base = _base_sem_aux(df_pdv)
+    # Bases grandes no JSON estouram memória/tempo; guarda amostra só das abertas.
+    _MAX_BASE_LINHAS = 800
+    base_cols = list(base.columns)
+    if len(base) > _MAX_BASE_LINHAS:
+        abertos = base[base[col_sit].fillna("").astype(str).map(_status_aberta)]
+        amostra = abertos.head(_MAX_BASE_LINHAS) if not abertos.empty else base.head(_MAX_BASE_LINHAS)
+        base_serializada = dataframe_para_base(amostra)
+        base_truncada = True
+    else:
+        base_serializada = dataframe_para_base(base)
+        base_truncada = False
     RelatorioFPD.objects.create(
         lote=lote,
         parceiro_id=parceiro_id,
@@ -254,8 +265,10 @@ def _criar_relatorio(
             "total_pagas": total_pg,
             "indicador": indicador,
             "segmento": segmento,
-            "base_colunas": list(base.columns),
-            "base": dataframe_para_base(base),
+            "base_colunas": base_cols,
+            "base": base_serializada,
+            "base_truncada": base_truncada,
+            "base_linhas_originais": int(len(base)),
         },
     )
 
@@ -299,11 +312,26 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
     else:
         df[_COL_SEG] = None
 
+    linhas_arquivo = int(len(df))
     meses_validos = _meses_janela()
     periodos = df[col_ref].apply(_parse_periodo)
     df = df[periodos.isin(meses_validos)].copy()
+    linhas_janela = int(len(df))
+    meses_labels = sorted({_fmt_mes(m) for m in meses_validos})
     if df.empty:
-        return {"pdvs": 0, "relatorios": 0, "aviso": "Nenhuma linha na janela de 3 meses."}
+        return {
+            "pdvs": 0,
+            "relatorios": 0,
+            "cidades": 0,
+            "linhas_arquivo": linhas_arquivo,
+            "linhas_janela": 0,
+            "meses_janela": meses_labels,
+            "sem_parceiro": [],
+            "aviso": (
+                f"Nenhuma linha na janela de 3 meses ({', '.join(meses_labels)}). "
+                f"Arquivo tinha {linhas_arquivo} linha(s) após normalizar indicador."
+            ),
+        }
 
     indice = indice_parceiros()
     RelatorioFPD.objects.filter(lote=lote).delete()
@@ -311,7 +339,8 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
     gerados = 0
     sem_parceiro = []
 
-    for apelido in df[col_pdv].dropna().unique():
+    apelidos = [a for a in df[col_pdv].dropna().unique()]
+    for apelido in apelidos:
         parceiro_id = resolver_parceiro_id(str(apelido), indice)
         if not parceiro_id:
             sem_parceiro.append(str(apelido))
@@ -353,9 +382,9 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
             nome_limpo = str(cidade_nome).strip()
             if not nome_limpo:
                 continue
-            
+
             parceiro_id = resolver_parceiro_id(rede_nome, indice)
-            
+
             criou = False
             for indicador in INDICADORES:
                 df_ind = df_cid[df_cid[_COL_IND] == indicador]
@@ -366,12 +395,12 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
                     bloco = _filtrar_segmento(df_ind, segmento)
                     if bloco.empty:
                         continue
-                        
+
                     total = len(bloco)
                     status = bloco[col_sit].fillna("").astype(str)
                     abertas = int(status.apply(_status_aberta).sum())
                     perc = (abertas / total * 100) if total else 0
-                    
+
                     RelatorioFPDCidade.objects.create(
                         lote=lote,
                         parceiro_id=parceiro_id,
@@ -386,7 +415,29 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
             if criou:
                 gerados_cidades += 1
 
-    return {"pdvs": gerados_pdvs, "relatorios": gerados, "cidades": gerados_cidades, "sem_parceiro": sem_parceiro}
+    aviso = ""
+    fora_janela = linhas_arquivo - linhas_janela
+    if fora_janela > 0:
+        aviso = (
+            f"{fora_janela} linha(s) fora da janela de 3 meses "
+            f"({', '.join(meses_labels)}) foram ignoradas."
+        )
+    if sem_parceiro:
+        aviso = (
+            f"{aviso} {len(sem_parceiro)} PDV(s) sem cadastro no NIO."
+        ).strip()
+
+    return {
+        "pdvs": gerados_pdvs,
+        "relatorios": gerados,
+        "cidades": gerados_cidades,
+        "linhas_arquivo": linhas_arquivo,
+        "linhas_janela": linhas_janela,
+        "meses_janela": meses_labels,
+        "sem_parceiro": sem_parceiro[:40],
+        "sem_parceiro_total": len(sem_parceiro),
+        "aviso": aviso,
+    }
 
 
 def reprocessar_cidades_lote(lote: LoteImportacao) -> int:
