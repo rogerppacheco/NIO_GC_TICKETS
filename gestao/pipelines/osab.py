@@ -828,6 +828,9 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
         detalhes: dict = {
             "total_vl": realizado_vl,
             "total_gross": realizado_gross,
+            "ano": ano,
+            "mes": mes,
+            "anomes": anomes(ano, mes),
         }
         status = "Ok"
         atingimento_vl = atingimento_gross = comissao_proj = None

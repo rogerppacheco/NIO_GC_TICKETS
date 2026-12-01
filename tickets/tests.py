@@ -4374,7 +4374,23 @@ class ProjetoBkoTests(TestCase):
         outro = Parceiro.objects.create(
             codigo_pdv="BKO2", nome="PDV BKO 2", especialista=self.spec, bko_ativo=True
         )
-        lote = LoteImportacao.objects.create(tipo=LoteImportacao.Tipo.FPD, arquivo_nome="c.xlsx")
+        # Lote antigo não deve entrar no canal
+        lote_velho = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.FPD, arquivo_nome="old.xlsx", ok=True
+        )
+        RelatorioFPD.objects.create(
+            lote=lote_velho,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            indicador=RelatorioFPD.Indicador.SPD,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            percentual=99,
+            total_faturas=1000,
+            total_abertas=990,
+        )
+        lote = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.FPD, arquivo_nome="c.xlsx", ok=True
+        )
         RelatorioFPD.objects.create(
             lote=lote,
             parceiro=self.pdv,
@@ -4405,15 +4421,31 @@ class ProjetoBkoTests(TestCase):
             total_faturas=200,
             total_abertas=10,
         )
+        # OSAB antiga de outro PDV não deve entrar (sem anomes da competência)
         HistoricoOSAB.objects.create(
-            parceiro=self.pdv, descricao_pdv=self.pdv.nome, realizado_vl=100, realizado_gross=80
+            parceiro=outro,
+            descricao_pdv="OUTRO VELHO",
+            realizado_vl=1000,
+            realizado_gross=10,
+            detalhes={"ano": 2025, "mes": 1, "anomes": 202501},
         )
         HistoricoOSAB.objects.create(
-            parceiro=outro, descricao_pdv=outro.nome, realizado_vl=100, realizado_gross=60
+            parceiro=self.pdv,
+            descricao_pdv=self.pdv.nome,
+            realizado_vl=100,
+            realizado_gross=80,
+            detalhes={"ano": 2026, "mes": 11, "anomes": 202611, "total_vl": 100, "total_gross": 80},
+        )
+        HistoricoOSAB.objects.create(
+            parceiro=outro,
+            descricao_pdv=outro.nome,
+            realizado_vl=100,
+            realizado_gross=60,
+            detalhes={"ano": 2026, "mes": 11, "anomes": 202611, "total_vl": 100, "total_gross": 60},
         )
         out = sincronizar_avaliacoes(self.competencia)
         self.competencia.refresh_from_db()
-        # SPD canal = (10+20)/(100+100) = 15%; FPD = 10/200 = 5%; Aprov = 140/200 = 70%
+        # SPD = (10+20)/(100+100)=15%; FPD=10/200=5%; Aprov msg WPP = 140/200=70%
         self.assertEqual(self.competencia.canal_spd, 15.0)
         self.assertEqual(self.competencia.canal_fpd, 5.0)
         self.assertEqual(self.competencia.canal_aproveitamento, 70.0)

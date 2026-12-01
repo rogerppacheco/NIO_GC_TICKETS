@@ -190,38 +190,43 @@ def _fpd_mais_recente(parceiro_id: int, indicador: str) -> float | None:
     return float(row.percentual) if row else None
 
 
-def _ids_relatorio_fpd_latest(indicador: str):
-    from django.db.models import Max
+def _ultimo_lote_fpd_id() -> int | None:
+    from gestao.models import LoteImportacao
 
-    return (
-        RelatorioFPD.objects.filter(
-            indicador=indicador,
-            segmento=RelatorioFPD.Segmento.TODOS,
-            parceiro_id__isnull=False,
-        )
-        .values("parceiro_id")
-        .annotate(uid=Max("id"))
-        .values_list("uid", flat=True)
+    lote = (
+        LoteImportacao.objects.filter(tipo=LoteImportacao.Tipo.FPD, ok=True)
+        .order_by("-criado_em", "-id")
+        .first()
     )
+    return lote.pk if lote else None
 
 
 def _canal_indicador_fpd(indicador: str) -> float | None:
-    """% consolidado do Canal Local: abertas / faturas dos relatórios mais recentes."""
-    ids = list(_ids_relatorio_fpd_latest(indicador))
-    if not ids:
+    """
+    Mesma conta do relatório por PDV: abertas / total × 100.
+    Usa só o último lote FPD ok (base que acabou de subir).
+    """
+    lote_id = _ultimo_lote_fpd_id()
+    if not lote_id:
         return None
+    qs = RelatorioFPD.objects.filter(
+        lote_id=lote_id,
+        indicador=indicador,
+        segmento=RelatorioFPD.Segmento.TODOS,
+        parceiro_id__isnull=False,
+    ).only("total_faturas", "total_abertas")
     total = abertas = 0
-    for row in RelatorioFPD.objects.filter(id__in=ids).only(
-        "total_faturas", "total_abertas"
-    ):
+    for row in qs:
         total += int(row.total_faturas or 0)
         abertas += int(row.total_abertas or 0)
     if total <= 0:
         return None
+    # Igual a perc_pdv = (total_ab / total_fat * 100) em pipelines/fpd.py
     return round(abertas / total * 100.0, 2)
 
 
 def _vl_gross_osab(hist: HistoricoOSAB) -> tuple[float, float]:
+    """Mesmos numeradores da msg WhatsApp OSAB (realizado_gross / realizado_vl)."""
     vl = float(hist.realizado_vl or 0)
     gross = float(hist.realizado_gross or 0)
     if vl <= 0:
@@ -229,6 +234,13 @@ def _vl_gross_osab(hist: HistoricoOSAB) -> tuple[float, float]:
         vl = float(detalhes.get("total_vl") or 0)
         gross = float(detalhes.get("total_gross") or gross)
     return vl, gross
+
+
+def _aproveitamento_pct(vl: float, gross: float) -> float | None:
+    """Fórmula da mensagem OSAB: gross / VL × 100."""
+    if vl <= 0:
+        return None
+    return round(gross / vl * 100.0, 2)
 
 
 def _aproveitamento_osab(parceiro_id: int) -> float | None:
@@ -240,35 +252,72 @@ def _aproveitamento_osab(parceiro_id: int) -> float | None:
     if not hist:
         return None
     vl, gross = _vl_gross_osab(hist)
-    if vl <= 0:
-        return None
-    return round(gross / vl * 100.0, 2)
+    return _aproveitamento_pct(vl, gross)
 
 
-def _canal_aproveitamento_osab() -> float | None:
-    """Aproveitamento Canal Local = soma gross / soma VL dos últimos OSAB por PDV."""
+def _historicos_osab_canal(competencia: BkoCompetencia | None = None):
+    """
+    Históricos da última geração OSAB (os mesmos da msg WPP).
+    Se a competência tiver anomes e os detalhes tiverem ano/mes, prioriza esse mês.
+    """
+    from datetime import timedelta
+
     from django.db.models import Max
 
-    ids = list(
-        HistoricoOSAB.objects.filter(parceiro_id__isnull=False)
-        .values("parceiro_id")
-        .annotate(uid=Max("id"))
-        .values_list("uid", flat=True)
+    qs = HistoricoOSAB.objects.filter(parceiro_id__isnull=False)
+    if competencia is not None:
+        am = int(competencia.anomes)
+        ano, mes = divmod(am, 100)
+        do_mes = list(
+            qs.filter(detalhes__anomes=am).order_by("parceiro_id", "-data_processamento")
+        )
+        if not do_mes:
+            do_mes = list(
+                qs.filter(detalhes__ano=ano, detalhes__mes=mes).order_by(
+                    "parceiro_id", "-data_processamento"
+                )
+            )
+        if do_mes:
+            # 1 por PDV (mais recente do mês)
+            vistos: set[int] = set()
+            escolhidos = []
+            for h in do_mes:
+                if h.parceiro_id in vistos:
+                    continue
+                vistos.add(h.parceiro_id)
+                escolhidos.append(h)
+            return escolhidos
+
+    tmax = qs.aggregate(m=Max("data_processamento"))["m"]
+    if not tmax:
+        return []
+    # Lote da última corrida (evita misturar OSAB antiga de outros PDVs)
+    return list(
+        qs.filter(data_processamento__gte=tmax - timedelta(minutes=30)).order_by(
+            "parceiro_id", "-data_processamento"
+        )
     )
-    if not ids:
+
+
+def _canal_aproveitamento_osab(competencia: BkoCompetencia | None = None) -> float | None:
+    """Canal = Σ gross / Σ VL, igual à msg WPP agregada da última OSAB."""
+    historicos = _historicos_osab_canal(competencia)
+    if not historicos:
         return None
+    # 1 registro por parceiro (já ordenado do mais recente)
+    vistos: set[int] = set()
     total_vl = total_gross = 0.0
-    for hist in HistoricoOSAB.objects.filter(id__in=ids).only(
-        "realizado_vl", "realizado_gross", "detalhes"
-    ):
+    for hist in historicos:
+        pid = hist.parceiro_id
+        if pid in vistos:
+            continue
+        vistos.add(pid)
         vl, gross = _vl_gross_osab(hist)
         if vl <= 0:
             continue
         total_vl += vl
         total_gross += gross
-    if total_vl <= 0:
-        return None
-    return round(total_gross / total_vl * 100.0, 2)
+    return _aproveitamento_pct(total_vl, total_gross)
 
 
 def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float | None]:
@@ -286,7 +335,7 @@ def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float |
 
     spd = _canal_indicador_fpd(RelatorioFPD.Indicador.SPD)
     fpd = _canal_indicador_fpd(RelatorioFPD.Indicador.FPD)
-    apr = _canal_aproveitamento_osab()
+    apr = _canal_aproveitamento_osab(competencia)
 
     campos: list[str] = []
     if spd is not None and competencia.canal_spd != spd:
