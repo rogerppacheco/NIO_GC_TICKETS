@@ -15,6 +15,7 @@ from .sysmap_sanitize import sanitizar_planilha_sysmap
 CARGO_VENDEDOR_CTPS = "VENDEDOR"
 CARGO_VENDEDOR_EXTERNO = "VENDEDOR EXTERNO"
 CARGO_PARCEIRO_COMERCIAL_EXTERNO = "PARCEIRO COMERCIAL EXTERNO"
+CARGO_CONSULTOR = "CONSULTOR"
 CARGO_OPERADOR_BACKOFFICE_INDICADOR = "OPERADOR BACK-OFFICE INDICADOR"
 CARGO_OPERADOR_VENDA_INTERNA = "OPERADOR VENDA INTERNA"
 CARGOS_VENDEDOR_CAPILARIDADE = frozenset(
@@ -22,6 +23,7 @@ CARGOS_VENDEDOR_CAPILARIDADE = frozenset(
         CARGO_VENDEDOR_CTPS,
         CARGO_VENDEDOR_EXTERNO,
         CARGO_PARCEIRO_COMERCIAL_EXTERNO,
+        CARGO_CONSULTOR,
     }
 )
 CARGOS_AUDITORIA_DEDICADOS = frozenset(
@@ -67,7 +69,7 @@ def cargo_eh_supervisor(cargo) -> bool:
 
 
 def cargo_elegivel_capilaridade(cargo) -> bool:
-    """Volume de capilaridade: VENDEDOR, VENDEDOR EXTERNO e PARCEIRO COMERCIAL EXTERNO."""
+    """Volume de capilaridade: VENDEDOR (+ variações), EXTERNO, PARCEIRO COMERCIAL EXTERNO e CONSULTOR."""
     cargo_norm = normalizar_cargo_ctps(cargo)
     if cargo_norm in CARGOS_VENDEDOR_CAPILARIDADE:
         return True

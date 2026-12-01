@@ -438,8 +438,9 @@ class SysmapImportTests(TestCase):
         self.assertTrue(cargo_elegivel_capilaridade("VENDEDOR"))
         self.assertTrue(cargo_elegivel_capilaridade("VENDEDOR EXTERNO"))
         self.assertTrue(cargo_elegivel_capilaridade("parceiro comercial externo"))
+        self.assertTrue(cargo_elegivel_capilaridade("CONSULTOR"))
         self.assertFalse(cargo_elegivel_capilaridade("OPERADOR BACK-OFFICE"))
-        self.assertFalse(cargo_elegivel_capilaridade("CONSULTOR"))
+        self.assertFalse(cargo_elegivel_capilaridade("ESPEC TELECOM CONSULTOR"))
 
     def test_consolidacao_prefere_linha_desativada_recente(self):
         arquivo = _xlsx(
