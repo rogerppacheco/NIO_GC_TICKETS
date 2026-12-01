@@ -59,8 +59,10 @@
   <div class="panel-h"><h2>Canal Local · {{ label_anomes }}</h2></div>
   <div class="panel-b">
     <p class="help" style="margin-top:0">
-      SPD/FPD = safra que fecha em ~60 dias (competência − 2 meses; ex.: 11/2026 → set/2026), abertas ÷ total.
-      Aproveitamento = Gross (DATA_FECHAMENTO + Concluído) ÷ VL (DATA_ABERTURA, status válidos) do mês da competência.
+      SPD/FPD = safra que fecha em ~60 dias (competência − 2 meses; ex.: 11/2026 → set/2026), abertas ÷ total
+      (status de fatura: Aberta / Aguardando arrecadação).
+      Aproveitamento = Gross ÷ VL do mês da competência — VL = pedidos com DATA_ABERTURA no mês
+      (exclui Draft/fraude listados na OSAB); Gross = DATA_FECHAMENTO no mês + situação <strong>Concluído</strong>.
       Atualizam a cada importação ou em <strong>Sincronizar fontes</strong>. Match e Churn continuam manuais.
     </p>
     <form method="post" class="form-grid">

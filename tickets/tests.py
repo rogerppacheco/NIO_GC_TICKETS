@@ -4401,7 +4401,7 @@ class ProjetoBkoTests(TestCase):
         outro = Parceiro.objects.create(
             codigo_pdv="BKO2", nome="PDV BKO 2", especialista=self.spec, bko_ativo=True
         )
-        # Lote antigo não deve entrar no canal
+        # Lote antigo do mesmo PDV: o canal usa o relatório mais recente por PDV
         lote_velho = LoteImportacao.objects.create(
             tipo=LoteImportacao.Tipo.FPD, arquivo_nome="old.xlsx", ok=True
         )
@@ -4414,6 +4414,19 @@ class ProjetoBkoTests(TestCase):
             percentual=99,
             total_faturas=1000,
             total_abertas=990,
+            detalhes={
+                "meses": [
+                    {
+                        "mes": "Set/2026",
+                        "mes_yyyymm": "202609",
+                        "total": 1000,
+                        "abertas": 990,
+                        "pagas": 10,
+                        "perc_aberto": 99.0,
+                        "faixas": {},
+                    }
+                ]
+            },
         )
         lote = LoteImportacao.objects.create(
             tipo=LoteImportacao.Tipo.FPD, arquivo_nome="c.xlsx", ok=True

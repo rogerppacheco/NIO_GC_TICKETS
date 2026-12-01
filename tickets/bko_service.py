@@ -222,47 +222,56 @@ def _fpd_mais_recente(
     return round(float(visao["percentual"]), 2)
 
 
-def _ultimo_lote_fpd_id() -> int | None:
-    from gestao.models import LoteImportacao
+def _ids_relatorio_fpd_latest_por_pdv(indicador: str):
+    """Último relatório por PDV daquele indicador (não só o último lote).
 
-    lote = (
-        LoteImportacao.objects.filter(tipo=LoteImportacao.Tipo.FPD, ok=True)
-        .order_by("-criado_em", "-id")
-        .first()
+    Com preservação de indicadores, FPD pode ficar num lote antigo e SPD no
+    lote novo — filtrar só o último lote deixava FPD residual (ex.: 3/10=30%).
+    """
+    from django.db.models import Max
+
+    return (
+        RelatorioFPD.objects.filter(
+            indicador=indicador,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            parceiro_id__isnull=False,
+        )
+        .values("parceiro_id")
+        .annotate(uid=Max("id"))
+        .values_list("uid", flat=True)
     )
-    return lote.pk if lote else None
 
 
 def _canal_indicador_fpd(
     indicador: str,
     mes_yyyymm: str | None = None,
-) -> float | None:
+) -> dict[str, float | int | None] | None:
     """
-    Mesma conta do relatório por PDV: abertas / total × 100,
-    só na safra que fecha (ex.: set/2026) e só no último lote FPD.
+    Mesma conta do relatório por PDV: abertas / total × 100 na safra que fecha.
+    Retorna dict com pct e totais (para diagnóstico na sync).
     """
-    lote_id = _ultimo_lote_fpd_id()
-    if not lote_id:
+    ids = list(_ids_relatorio_fpd_latest_por_pdv(indicador))
+    if not ids:
         return None
     mes = mes_yyyymm or _safra_fpd_yyyymm()
-    qs = RelatorioFPD.objects.filter(
-        lote_id=lote_id,
-        indicador=indicador,
-        segmento=RelatorioFPD.Segmento.TODOS,
-        parceiro_id__isnull=False,
-    ).only("detalhes", "total_faturas", "total_abertas")
-    total = abertas = 0
-    achou_mes = False
+    qs = RelatorioFPD.objects.filter(id__in=ids).only("detalhes")
+    total = abertas = pdvs = 0
     for row in qs:
         totais = _totais_mes_fpd(row, mes)
         if totais is None:
             continue
-        achou_mes = True
+        pdvs += 1
         total += totais[0]
         abertas += totais[1]
-    if not achou_mes or total <= 0:
+    if pdvs <= 0 or total <= 0:
         return None
-    return round(abertas / total * 100.0, 2)
+    return {
+        "pct": round(abertas / total * 100.0, 2),
+        "total": total,
+        "abertas": abertas,
+        "pdvs": pdvs,
+        "safra": mes,
+    }
 
 
 def _vl_gross_osab(hist: HistoricoOSAB) -> tuple[float, float]:
@@ -414,9 +423,11 @@ def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float |
         }
 
     safra = _safra_fpd_yyyymm(competencia)
-    spd = _canal_indicador_fpd(RelatorioFPD.Indicador.SPD, safra)
-    fpd = _canal_indicador_fpd(RelatorioFPD.Indicador.FPD, safra)
+    spd_info = _canal_indicador_fpd(RelatorioFPD.Indicador.SPD, safra)
+    fpd_info = _canal_indicador_fpd(RelatorioFPD.Indicador.FPD, safra)
     apr = _canal_aproveitamento_osab(competencia)
+    spd = None if spd_info is None else spd_info["pct"]
+    fpd = None if fpd_info is None else fpd_info["pct"]
 
     campos: list[str] = []
     if spd is not None and competencia.canal_spd != spd:
@@ -433,10 +444,16 @@ def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float |
         campos.append("atualizado_em")
         competencia.save(update_fields=campos)
         logger.info(
-            "BKO canal local atualizado anomes=%s spd=%s fpd=%s apr=%s",
+            "BKO canal local atualizado anomes=%s spd=%s%s fpd=%s%s apr=%s",
             competencia.anomes,
             competencia.canal_spd,
+            f" ({spd_info['abertas']}/{spd_info['total']} pdvs={spd_info['pdvs']})"
+            if spd_info
+            else "",
             competencia.canal_fpd,
+            f" ({fpd_info['abertas']}/{fpd_info['total']} pdvs={fpd_info['pdvs']})"
+            if fpd_info
+            else "",
             competencia.canal_aproveitamento,
         )
 
@@ -445,6 +462,8 @@ def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float |
         "canal_fpd": competencia.canal_fpd,
         "canal_aproveitamento": competencia.canal_aproveitamento,
         "atualizado": bool(campos),
+        "spd_detalhe": spd_info,
+        "fpd_detalhe": fpd_info,
     }
 
 

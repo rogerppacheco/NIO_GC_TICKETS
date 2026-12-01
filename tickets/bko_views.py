@@ -112,10 +112,17 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
                 f"{sync['criados']} novos",
                 f"{sync['atualizados']} atualizados",
             ]
-            if canal.get("canal_spd") is not None:
-                partes.append(f"SPD Canal {canal['canal_spd']:.2f}%")
-            if canal.get("canal_fpd") is not None:
-                partes.append(f"FPD Canal {canal['canal_fpd']:.2f}%")
+            for rotulo, key in (("SPD", "spd_detalhe"), ("FPD", "fpd_detalhe")):
+                det = canal.get(key) or {}
+                if det.get("pct") is not None:
+                    partes.append(
+                        f"{rotulo} {det['pct']:.2f}% "
+                        f"({det['abertas']}/{det['total']} · safra {det['safra']})"
+                    )
+                elif canal.get(f"canal_{rotulo.lower()}") is not None:
+                    partes.append(
+                        f"{rotulo} Canal {canal[f'canal_{rotulo.lower()}']:.2f}%"
+                    )
             if canal.get("canal_aproveitamento") is not None:
                 partes.append(f"Aprov. Canal {canal['canal_aproveitamento']:.2f}%")
             messages.success(request, "Sincronizado: " + ", ".join(partes) + ".")
