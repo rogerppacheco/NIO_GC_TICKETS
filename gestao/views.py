@@ -548,6 +548,20 @@ def capilaridade_view(request: HttpRequest) -> HttpResponse:
     parceiros = list(_parceiros(request))
     if filtros.get("pdv"):
         parceiros = [p for p in parceiros if str(p.id) == filtros["pdv"]]
+
+    if request.GET.get("export") == "word":
+        from .word_export import documento_capilaridade_word
+
+        dados, nome = documento_capilaridade_word(parceiros, ano, mes, filtros)
+        resp = HttpResponse(
+            dados,
+            content_type=(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ),
+        )
+        resp["Content-Disposition"] = f'attachment; filename="{nome}"'
+        return resp
+
     cards = []
     for p in parceiros:
         mascara = montar_mascara_pdv(p, ano, mes, filtros)

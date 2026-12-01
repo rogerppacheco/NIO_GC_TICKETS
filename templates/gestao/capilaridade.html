@@ -22,6 +22,10 @@
       <button class="btn btn-secondary" type="submit">Recalcular</button>
     </form>
     {% endif %}
+    <a class="btn btn-secondary"
+       href="?export=word&escopo={{ gestao_escopo|default:'meus' }}{% for k,v in filtros.items %}{% if v %}&{{ k }}={{ v|urlencode }}{% endif %}{% endfor %}">
+      Baixar Word (todas as msgs)
+    </a>
     {% if pode_enviar %}
     <label class="help" style="display:flex;align-items:center;gap:0.35rem;cursor:pointer">
       <input type="checkbox" id="cap-saudacao" checked>

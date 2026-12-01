@@ -1684,6 +1684,16 @@ class FpdChurnTests(TestCase):
         self.assertIn("🎯", txt)
         self.assertIn("🟢", txt)
 
+    def test_documento_capilaridade_word(self):
+        from gestao.periodo import periodo_ativo
+        from gestao.word_export import documento_capilaridade_word
+
+        ano, mes = periodo_ativo()
+        dados, nome = documento_capilaridade_word([self.pdv], ano, mes)
+        self.assertTrue(nome.endswith(".docx"))
+        self.assertGreater(len(dados), 1000)
+        self.assertEqual(dados[:2], b"PK")  # zip/docx
+
 
 @override_settings(
     STORAGES={
@@ -1738,11 +1748,26 @@ class GestaoViewsTests(TestCase):
         self.assertContains(cap, "VENDEDOR EXTERNO")
         self.assertContains(cap, "Meus parceiros")
         self.assertContains(cap, "Outros especialistas")
+        self.assertContains(cap, "Baixar Word")
         sysmap = self.client.get(reverse("gestao_sysmap"))
         self.assertContains(sysmap, "Sysmap / Supply")
         self.assertContains(sysmap, "Importar Sysmap")
         cap = self.client.get(reverse("gestao_capilaridade"))
         self.assertContains(cap, "Sysmap")
+
+    def test_export_capilaridade_word(self):
+        Parceiro.objects.create(
+            codigo_pdv="WORD1", nome="PDV Word Cap", especialista=self.gestor
+        )
+        self.client.force_login(self.gestor)
+        r = self.client.get(reverse("gestao_capilaridade") + "?export=word&escopo=meus")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(
+            "wordprocessingml.document",
+            r["Content-Type"],
+        )
+        self.assertTrue(r.content.startswith(b"PK"))
+        self.assertIn(".docx", r["Content-Disposition"])
 
     def test_fpd_abas_indicador_e_segmento(self):
         pdv = Parceiro.objects.create(
