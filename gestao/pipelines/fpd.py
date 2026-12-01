@@ -345,10 +345,22 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
         if not parceiro_id:
             sem_parceiro.append(str(apelido))
             continue
-        RelatorioFPD.objects.filter(parceiro_id=parceiro_id).delete()
         df_pdv = df[df[col_pdv] == apelido]
+        # Só substitui indicadores presentes neste PDV. Base grande com SPD/TPD
+        # na janela não pode apagar FPD antigo da carteira (e vice-versa).
+        indicadores_presentes = {
+            ind for ind in df_pdv[_COL_IND].dropna().unique() if ind in INDICADORES
+        }
+        if not indicadores_presentes:
+            continue
+        RelatorioFPD.objects.filter(
+            parceiro_id=parceiro_id,
+            indicador__in=indicadores_presentes,
+        ).delete()
         criou = False
         for indicador in INDICADORES:
+            if indicador not in indicadores_presentes:
+                continue
             df_ind = df_pdv[df_pdv[_COL_IND] == indicador]
             if df_ind.empty:
                 continue

@@ -1442,6 +1442,68 @@ class FpdChurnTests(TestCase):
             processar_fpd(arquivo, f"{lote.id}.xlsx", lote)
         self.assertEqual(RelatorioFPD.objects.filter(parceiro=self.pdv).count(), 1)
 
+    def test_fpd_base_grande_nao_apaga_indicador_ausente(self):
+        """Base nacional com só SPD na janela não pode sumir com o FPD da carteira."""
+        mes = timezone.localdate().strftime("%m/%Y")
+        lote_fpd = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="carteira.xlsx", ok=True)
+        processar_fpd(
+            _xlsx(
+                [["APOLO", mes, "Aberta", "15 a 30 Dias", "FPD"]],
+                ["APELIDO", "REF_VENCTO", "SITUACAO_FATURA_MENSAL", "FAIXA", "INDICADOR"],
+            ),
+            "carteira.xlsx",
+            lote_fpd,
+        )
+        self.assertTrue(
+            RelatorioFPD.objects.filter(parceiro=self.pdv, indicador="FPD").exists()
+        )
+        lote_spd = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="nacional.xlsx", ok=True)
+        processar_fpd(
+            _xlsx(
+                [["APOLO", mes, "Aberta", "15 a 30 Dias", "SPD"]],
+                ["APELIDO", "REF_VENCTO", "SITUACAO_FATURA_MENSAL", "FAIXA", "INDICADOR"],
+            ),
+            "nacional.xlsx",
+            lote_spd,
+        )
+        self.assertTrue(
+            RelatorioFPD.objects.filter(parceiro=self.pdv, indicador="FPD").exists()
+        )
+        self.assertTrue(
+            RelatorioFPD.objects.filter(parceiro=self.pdv, indicador="SPD").exists()
+        )
+
+    def test_fpd_pdv_ausente_na_base_mantem_relatorio(self):
+        mes = timezone.localdate().strftime("%m/%Y")
+        outro = Parceiro.objects.create(codigo_pdv="99", nome="OUTRO PDV")
+        lote1 = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="a.xlsx", ok=True)
+        processar_fpd(
+            _xlsx(
+                [
+                    ["APOLO", mes, "Aberta", "15 a 30 Dias", "FPD"],
+                    ["OUTRO PDV", mes, "Aberta", "15 a 30 Dias", "FPD"],
+                ],
+                ["APELIDO", "REF_VENCTO", "SITUACAO_FATURA_MENSAL", "FAIXA", "INDICADOR"],
+            ),
+            "a.xlsx",
+            lote1,
+        )
+        lote2 = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="b.xlsx", ok=True)
+        processar_fpd(
+            _xlsx(
+                [["OUTRO PDV", mes, "Paga", "0 A 15 DIAS", "FPD"]],
+                ["APELIDO", "REF_VENCTO", "SITUACAO_FATURA_MENSAL", "FAIXA", "INDICADOR"],
+            ),
+            "b.xlsx",
+            lote2,
+        )
+        self.assertEqual(
+            RelatorioFPD.objects.get(parceiro=self.pdv, indicador="FPD").total_abertas, 1
+        )
+        self.assertEqual(
+            RelatorioFPD.objects.get(parceiro=outro, indicador="FPD").total_abertas, 0
+        )
+
     def test_fpd_gera_spd_tpd_e_segmentos(self):
         mes = timezone.localdate().strftime("%m/%Y")
         arquivo = _xlsx(
