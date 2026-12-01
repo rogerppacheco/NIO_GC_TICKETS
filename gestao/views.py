@@ -1791,6 +1791,8 @@ def gross_salvar(request: HttpRequest) -> HttpResponse:
 
 
 def _render_churn(request, form):
+    from .periodo import rotulo_mx
+
     visiveis = _parceiros(request)
     ultima = (
         HistoricoChurn.objects.filter(parceiro__in=visiveis)
@@ -1803,6 +1805,10 @@ def _render_churn(request, form):
         historico = HistoricoChurn.objects.select_related("parceiro__especialista").filter(
             data_analise=ultima, parceiro__in=visiveis
         )
+    historico = list(historico)
+    for row in historico:
+        row.marcacao_mx = rotulo_mx(row.anomes_gross, row.data_analise)
+        row.churn_nao_vol = max(0, int(row.churn or 0) - int(row.churn_vol or 0))
     mensagens = []
     vistos = set()
     for row in historico:

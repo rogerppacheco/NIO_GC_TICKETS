@@ -34,12 +34,20 @@ def _celula_excel(valor):
 
 
 def df_para_xlsx(df: pd.DataFrame, nome_arquivo: str) -> tuple[bytes, str]:
-    trabalho = df.copy()
-    if not trabalho.empty:
-        for col in trabalho.columns:
-            trabalho[col] = trabalho[col].map(_celula_excel)
+    return dfs_para_xlsx({"Planilha1": df}, nome_arquivo)
+
+
+def dfs_para_xlsx(abas: dict[str, pd.DataFrame], nome_arquivo: str) -> tuple[bytes, str]:
+    """Gera Excel com uma ou mais abas (openpyxl)."""
     buf = io.BytesIO()
-    trabalho.to_excel(buf, index=False, engine="openpyxl")
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        for nome_aba, df in abas.items():
+            trabalho = df.copy() if df is not None else pd.DataFrame()
+            if not trabalho.empty:
+                for col in trabalho.columns:
+                    trabalho[col] = trabalho[col].map(_celula_excel)
+            sheet = (nome_aba or "Planilha")[:31] or "Planilha"
+            trabalho.to_excel(writer, sheet_name=sheet, index=False)
     return buf.getvalue(), nome_arquivo
 
 
@@ -123,23 +131,79 @@ from .fpd_format import planilha_fpd
 
 
 def planilha_churn(parceiro: Parceiro) -> tuple[bytes, str]:
+    """Excel de churn do PDV: Resumo mês a mês (VOL/NÃO VOL, M3/M6) + Base detalhada."""
+    from .periodo import label_anomes, rotulo_mx
+
     qs = HistoricoChurn.objects.filter(parceiro=parceiro).order_by("-data_analise", "-anomes_gross")
     ultima = qs.values_list("data_analise", flat=True).first()
     if ultima:
         qs = qs.filter(data_analise=ultima)
-    rows = [
-        {
-            "PDV": h.pdv_nome,
-            "Safra": h.anomes_gross,
-            "Gross": h.gross,
-            "Churn": h.churn,
-            "Taxa %": h.taxa_churn,
-            "Remanescentes": h.remanescentes,
-        }
-        for h in qs
-    ]
-    df = pd.DataFrame(rows) if rows else pd.DataFrame(columns=["PDV", "Safra", "Gross", "Churn", "Taxa %"])
-    return df_para_xlsx(df, f"Churn_{_tag(parceiro)}.xlsx")
+    historicos = list(qs)
+    rows_resumo = []
+    for h in historicos:
+        nao_vol = max(0, int(h.churn or 0) - int(h.churn_vol or 0))
+        rows_resumo.append(
+            {
+                "PDV": h.pdv_nome,
+                "Safra": h.anomes_gross,
+                "Safra rótulo": label_anomes(h.anomes_gross),
+                "Marcação": rotulo_mx(h.anomes_gross, h.data_analise),
+                "Gross": h.gross,
+                "Churn": h.churn,
+                "Taxa %": round(float(h.taxa_churn or 0), 2),
+                "VOL": h.churn_vol,
+                "NÃO VOL": nao_vol,
+                "Taxa VOL %": round(float(h.taxa_churn_vol or 0), 2),
+                "Remanescentes": h.remanescentes,
+                "Bônus potencial": h.bonus_m10,
+            }
+        )
+    df_resumo = (
+        pd.DataFrame(rows_resumo)
+        if rows_resumo
+        else pd.DataFrame(
+            columns=[
+                "PDV",
+                "Safra",
+                "Safra rótulo",
+                "Marcação",
+                "Gross",
+                "Churn",
+                "Taxa %",
+                "VOL",
+                "NÃO VOL",
+                "Taxa VOL %",
+                "Remanescentes",
+                "Bônus potencial",
+            ]
+        )
+    )
+
+    detalhes: list[dict] = []
+    for h in historicos:
+        if h.detalhes:
+            detalhes = list(h.detalhes)
+            break
+    df_base = pd.DataFrame(detalhes) if detalhes else pd.DataFrame(
+        columns=["MARCACAO", "CLASSIFICACAO"]
+    )
+
+    abas: dict[str, pd.DataFrame] = {
+        "Resumo": df_resumo,
+        "Base detalhada": df_base,
+    }
+    # Uma aba por marcação (M3, M6…) quando houver base.
+    if detalhes:
+        from collections import defaultdict
+
+        por_mx: dict[str, list[dict]] = defaultdict(list)
+        for row in detalhes:
+            mx = str(row.get("MARCACAO") or "Sem marcação").strip() or "Sem marcação"
+            por_mx[mx].append(row)
+        for mx in sorted(por_mx.keys(), key=lambda x: (len(x), x)):
+            abas[mx[:31]] = pd.DataFrame(por_mx[mx])
+
+    return dfs_para_xlsx(abas, f"Churn_{_tag(parceiro)}.xlsx")
 
 
 def planilha_acumulado(resumo: dict) -> tuple[bytes, str]:

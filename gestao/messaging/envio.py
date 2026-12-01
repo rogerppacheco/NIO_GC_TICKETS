@@ -812,7 +812,7 @@ def enviar_churn_pdv(parceiro: Parceiro, user: AbstractBaseUser | None = None) -
     return _enviar_com_anexo(
         tipo=EnvioWhatsApp.Tipo.CHURN,
         mensagem=row.mensagem,
-        caption=f"📁 *Churn* — {parceiro.nome}",
+        caption=f"📁 *Churn* — {parceiro.nome} (resumo mês a mês + base VOL/NÃO VOL)",
         destinos=destinos,
         parceiro=parceiro,
         user=user,

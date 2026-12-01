@@ -79,19 +79,22 @@
 <div class="panel" style="margin-top:1rem">
   <div class="panel-h"><h2>Safras</h2></div>
   <table class="table">
-    <thead><tr><th>PDV</th><th>Safra</th><th>Gross</th><th>Churn</th><th>Taxa</th><th>Remanescentes</th></tr></thead>
+    <thead><tr><th>PDV</th><th>Safra</th><th>Marcação</th><th>Gross</th><th>Churn</th><th>VOL</th><th>NÃO VOL</th><th>Taxa</th><th>Remanescentes</th></tr></thead>
     <tbody>
       {% for h in historico %}
       <tr>
         <td>{{ h.pdv_nome }}</td>
         <td>{{ h.anomes_gross }}</td>
+        <td>{{ h.marcacao_mx }}</td>
         <td>{{ h.gross }}</td>
         <td>{{ h.churn }}</td>
+        <td>{{ h.churn_vol }}</td>
+        <td>{{ h.churn_nao_vol }}</td>
         <td>{{ h.taxa_churn|floatformat:2 }}%</td>
         <td>{{ h.remanescentes }}</td>
       </tr>
       {% empty %}
-      <tr><td colspan="6">Sem safras.</td></tr>
+      <tr><td colspan="9">Sem safras.</td></tr>
       {% endfor %}
     </tbody>
   </table>

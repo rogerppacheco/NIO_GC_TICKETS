@@ -380,6 +380,11 @@ class HistoricoChurn(models.Model):
     remanescentes = models.IntegerField()
     bonus_m10 = models.FloatField()
     mensagem = models.TextField(blank=True)
+    detalhes = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Linhas da base Excel do PDV (para anexo WhatsApp: VOL/não VOL, M3/M6 etc.).",
+    )
 
     class Meta:
         ordering = ["pdv_nome", "-anomes_gross"]

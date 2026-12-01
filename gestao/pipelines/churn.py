@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Any
 
 import pandas as pd
 from dateutil.relativedelta import relativedelta
@@ -9,7 +10,7 @@ from django.utils import timezone
 from ..excel import ler_planilha, resolver_coluna
 from ..models import GrossMensal, HistoricoChurn
 from ..parceiros import indice_parceiros, resolver_parceiro_id
-from ..periodo import label_anomes
+from ..periodo import label_anomes, rotulo_mx
 from tickets.models import Parceiro
 
 
@@ -33,6 +34,51 @@ def _to_bool_mei(valor) -> bool:
 
 def formatar_moeda(valor) -> str:
     return f"R$ {float(valor or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _serializar_celula(valor: Any) -> Any:
+    if valor is None:
+        return None
+    try:
+        if pd.isna(valor):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(valor, (datetime, date, pd.Timestamp)):
+        try:
+            return valor.isoformat()
+        except Exception:
+            return str(valor)
+    if hasattr(valor, "item"):
+        try:
+            return valor.item()
+        except Exception:
+            pass
+    return valor
+
+
+def _linhas_detalhe_pdv(
+    df_pdv: pd.DataFrame,
+    *,
+    col_anomes: str | None,
+    col_tp: str | None,
+    data_analise: date,
+) -> list[dict]:
+    """Serializa a base do Excel do PDV com marcação Mx e VOL/NÃO VOL."""
+    if df_pdv is None or df_pdv.empty:
+        return []
+    registros: list[dict] = []
+    for _, row in df_pdv.iterrows():
+        item = {str(col): _serializar_celula(row[col]) for col in df_pdv.columns}
+        anomes_val = _to_int(row[col_anomes]) if col_anomes else 0
+        item["MARCACAO"] = rotulo_mx(anomes_val, data_analise) if anomes_val else ""
+        if col_tp:
+            tp = str(row.get(col_tp) or "").strip().upper()
+            item["CLASSIFICACAO"] = "VOL" if tp == "VOL" else "NAO_VOL"
+        else:
+            item["CLASSIFICACAO"] = ""
+        registros.append(item)
+    return registros
 
 
 def processar_churn(arquivo, nome_arquivo: str) -> dict:
@@ -75,6 +121,7 @@ def processar_churn(arquivo, nome_arquivo: str) -> dict:
             continue
         parceiro = Parceiro.objects.get(pk=parceiro_id)
         churn_pdv = contagem[contagem[col_pdv] == apelido]
+        df_pdv = df[df[col_pdv] == apelido].copy()
         mensagem = (
             f"📉 *Relatório de Churn - {parceiro.nome}*\n\n"
             "Análise de cancelamentos por safra de instalação:\n\n"
@@ -89,7 +136,7 @@ def processar_churn(arquivo, nome_arquivo: str) -> dict:
             if churn_linhas.empty:
                 churn_linhas = churn_pdv[churn_pdv[col_anomes].astype(str) == str(anomes)]
             churn = _to_int(churn_linhas["total_churn"].sum() if not churn_linhas.empty else 0)
-            df_safra = df[(df[col_pdv] == apelido) & (df[col_anomes].astype(str) == str(anomes))].copy()
+            df_safra = df_pdv[df_pdv[col_anomes].astype(str) == str(anomes)].copy()
             if gross == 0 and churn == 0:
                 continue
             teve = True
@@ -97,18 +144,22 @@ def processar_churn(arquivo, nome_arquivo: str) -> dict:
             rem = max(0, gross - churn)
             bonus = rem * 150
             bonus_total += bonus
-            mensagem += f"🗓️ *Safra:* {label_anomes(anomes)}\n"
+            marcacao = rotulo_mx(anomes, data_analise)
+            mensagem += f"🗓️ *Safra:* {label_anomes(anomes)} ({marcacao})\n"
             mensagem += f"   - Instalados (Gross): *{gross}*\n"
             mensagem += f"   - Cancelados (Churn): *{churn}*\n"
             mensagem += f"   - Taxa: *{taxa:.2f}%*\n"
             qtd_vol = 0
             taxa_vol = 0.0
+            qtd_nao_vol = churn
             if col_tp and not df_safra.empty:
                 qtd_vol = int(
                     df_safra[col_tp].fillna("").astype(str).str.strip().str.upper().eq("VOL").sum()
                 )
+                qtd_nao_vol = max(0, churn - qtd_vol)
                 taxa_vol = _to_float((qtd_vol / gross * 100) if gross else 0)
                 mensagem += f"   - VOL: *{qtd_vol}* ({taxa_vol:.2f}% do gross)\n"
+                mensagem += f"   - NÃO VOL: *{qtd_nao_vol}*\n"
             if col_mei and not df_safra.empty:
                 mei_mask = df_safra[col_mei].apply(_to_bool_mei)
                 qtd_mei = int(mei_mask.sum())
@@ -157,6 +208,12 @@ def processar_churn(arquivo, nome_arquivo: str) -> dict:
             mensagem += "⚠️ _Valores simulados. Elegibilidade exige adimplência e sem downgrade._"
             if linhas_hist:
                 linhas_hist[0].mensagem = mensagem
+                linhas_hist[0].detalhes = _linhas_detalhe_pdv(
+                    df_pdv,
+                    col_anomes=col_anomes,
+                    col_tp=col_tp,
+                    data_analise=data_analise,
+                )
             HistoricoChurn.objects.bulk_create(linhas_hist)
             linhas += len(linhas_hist)
             mensagens_pdv += 1

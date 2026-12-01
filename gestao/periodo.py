@@ -42,5 +42,22 @@ def label_anomes(valor: int) -> str:
     return f"{texto[4:]}/{texto[:4]}"
 
 
+def meses_entre_anomes(anomes_ref: int, anomes_alvo: int) -> int:
+    """Diferença em meses: positivo se alvo é anterior à referência (ex.: M3)."""
+    ref = int(anomes_ref)
+    alvo = int(anomes_alvo)
+    return (ref // 100 - alvo // 100) * 12 + (ref % 100 - alvo % 100)
+
+
+def rotulo_mx(anomes_gross: int, data_analise: date | None = None) -> str:
+    """Rótulo tipo M3/M6 em relação à data de análise (ou hoje)."""
+    ref = data_analise or hoje()
+    anomes_ref = int(ref.strftime("%Y%m"))
+    diff = meses_entre_anomes(anomes_ref, int(anomes_gross))
+    if diff < 0:
+        return f"M+{abs(diff)}"
+    return f"M{diff}"
+
+
 def hoje() -> date:
     return timezone.localdate()

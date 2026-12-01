@@ -1684,6 +1684,51 @@ class FpdChurnTests(TestCase):
         )
         self.assertTrue(HistoricoChurn.objects.filter(parceiro=self.pdv).exists())
 
+    def test_planilha_churn_tem_resumo_base_e_marcacao_mx(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from gestao.periodo import rotulo_mx
+        from gestao.planilhas import planilha_churn
+
+        anomes = int(timezone.localdate().strftime("%Y%m"))
+        from dateutil.relativedelta import relativedelta
+
+        anomes_m3 = int((timezone.localdate() - relativedelta(months=3)).strftime("%Y%m"))
+        arquivo = _xlsx(
+            [
+                ["APOLO", anomes_m3, "VOL", 0, "residencial", "preço"],
+                ["APOLO", anomes_m3, "INVOL", 0, "residencial", "mudança"],
+                ["APOLO", anomes, "VOL", 0, "residencial", "preço"],
+            ],
+            [
+                "DESC_APELIDO",
+                "ANOMES_GROSS",
+                "TP_RETIRADA",
+                "FLG_MEI",
+                "NM_SEG",
+                "DS_MOTIVO_RETIRADA",
+            ],
+        )
+        processar_churn(arquivo, "c.xlsx")
+        msg_row = HistoricoChurn.objects.filter(parceiro=self.pdv).exclude(mensagem="").first()
+        self.assertIsNotNone(msg_row)
+        self.assertGreaterEqual(len(msg_row.detalhes or []), 2)
+        self.assertTrue(any(d.get("CLASSIFICACAO") == "VOL" for d in msg_row.detalhes))
+        self.assertTrue(any(d.get("CLASSIFICACAO") == "NAO_VOL" for d in msg_row.detalhes))
+        self.assertEqual(rotulo_mx(anomes_m3, msg_row.data_analise), "M3")
+
+        dados, nome = planilha_churn(self.pdv)
+        self.assertTrue(nome.endswith(".xlsx"))
+        wb = load_workbook(BytesIO(dados))
+        self.assertIn("Resumo", wb.sheetnames)
+        self.assertIn("Base detalhada", wb.sheetnames)
+        self.assertIn("M3", wb.sheetnames)
+        resumo = wb["Resumo"]
+        headers = [c.value for c in resumo[1]]
+        self.assertIn("Marcação", headers)
+        self.assertIn("VOL", headers)
+        self.assertIn("NÃO VOL", headers)
+
     def test_resumo_capilaridade_tem_icones(self):
         from gestao.periodo import periodo_ativo
         from gestao.relatorios import resumo_geral
