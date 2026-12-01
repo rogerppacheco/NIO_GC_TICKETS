@@ -4343,11 +4343,7 @@ class ProjetoBkoTests(TestCase):
         self.assertEqual(av.aderencia_pct, 0.0)
 
     def test_mensagem_whatsapp_bko_contem_canal_pdv_e_situacao(self):
-        from tickets.bko_service import (
-            aplicar_pontos,
-            montar_mensagem_whatsapp_bko,
-            url_whatsapp_bko,
-        )
+        from tickets.bko_service import aplicar_pontos, montar_mensagem_whatsapp_bko
         from tickets.models import ContatoParceiro
 
         ContatoParceiro.objects.create(
@@ -4373,13 +4369,65 @@ class ProjetoBkoTests(TestCase):
         self.assertIn(self.pdv.nome, msg)
         self.assertIn("Participa", msg)
         self.assertIn("SPD", msg)
-        url = url_whatsapp_bko(av, self.competencia)
-        self.assertTrue(url.startswith("https://wa.me/5531999990000?text="))
 
         self.client.force_login(self.spec)
         r = self.client.get(reverse("bko_portal") + "?anomes=202611&situacao=participa")
         self.assertContains(r, "WhatsApp")
-        self.assertContains(r, "wa.me/")
+        self.assertContains(r, 'name="action" value="enviar_whatsapp"')
+
+    def test_enviar_whatsapp_bko_via_evolution(self):
+        from unittest.mock import patch
+
+        from gestao.messaging.syncwa import SyncWAResult
+        from gestao.models import InstanciaWhatsApp
+        from tickets.bko_service import aplicar_pontos
+        from tickets.models import ContatoParceiro
+
+        InstanciaWhatsApp.objects.create(user=self.spec, nome=f"nio_u{self.spec.pk}")
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Empresário Teste",
+            telefone="31999990000",
+            cargo=ContatoParceiro.Cargo.EMPRESARIO,
+        )
+        av = BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            spd_pct=5.0,
+            fpd_pct=8.0,
+            match_pct=90.0,
+            aproveitamento_pct=80.0,
+            churn_m3_vol_pct=3.0,
+        )
+        aplicar_pontos(av, self.competencia)
+        av.save()
+
+        fake = SyncWAResult(
+            ok=True, message_log_id="bko-1", destino="5531999990000"
+        )
+        self.client.force_login(self.spec)
+        with patch(
+            "gestao.messaging.envio.instancia_para_envio", return_value="nio_test"
+        ), patch(
+            "gestao.messaging.envio.enviar_texto", return_value=fake
+        ) as mock_send, patch(
+            "gestao.messaging.envio.syncwa_configurado", return_value=True
+        ):
+            r = self.client.post(
+                reverse("bko_portal") + "?anomes=202611",
+                {
+                    "action": "enviar_whatsapp",
+                    "avaliacao_id": av.pk,
+                    "situacao": "participa",
+                    "escopo": "meus",
+                },
+            )
+        self.assertEqual(r.status_code, 302)
+        mock_send.assert_called_once()
+        jid, texto = mock_send.call_args.args[:2]
+        self.assertEqual(jid, "5531999990000")
+        self.assertIn("Canal Local", texto)
+        self.assertIn(self.pdv.nome, texto)
 
     def test_sync_puxa_fpd_spd_aproveitamento(self):
         from gestao.models import HistoricoOSAB, LoteImportacao, RelatorioFPD

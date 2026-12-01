@@ -42,9 +42,9 @@ from .bko_service import (
     reabrir_competencia,
     recalcular_todas,
     sincronizar_avaliacoes,
+    enviar_whatsapp_bko,
     situacao_bko,
     situacao_bko_label,
-    url_whatsapp_bko,
 )
 from .models import BkoAvaliacaoParceiro, BkoCompetencia, Parceiro
 
@@ -116,6 +116,7 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
         if competencia.status == BkoCompetencia.Status.FECHADA and action not in {
             "reabrir",
             "abrir_competencia",
+            "enviar_whatsapp",
         }:
             messages.error(request, "Competência fechada. Reabra para editar.")
             return redirect(f"{request.path}?anomes={competencia.anomes}")
@@ -208,6 +209,53 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
                 f"{request.path}?anomes={competencia.anomes}"
                 f"&situacao={situacao_redir}&escopo={escopo_redir}"
             )
+        elif action == "enviar_whatsapp":
+            situacao_redir = request.POST.get("situacao") or SITUACAO_PARTICIPA
+            if situacao_redir not in _FILTROS_SITUACAO:
+                situacao_redir = SITUACAO_PARTICIPA
+            escopo_redir = _escopo_bko(request, request.user)
+            visiveis_ids = set(
+                _parceiros_bko_visiveis(
+                    request.user, escopo=escopo_redir
+                ).values_list("pk", flat=True)
+            )
+            try:
+                av_pk = int(request.POST.get("avaliacao_id") or "")
+            except (TypeError, ValueError):
+                av_pk = None
+            av = (
+                BkoAvaliacaoParceiro.objects.select_related("parceiro", "competencia")
+                .filter(pk=av_pk, competencia=competencia)
+                .first()
+                if av_pk
+                else None
+            )
+            if not av or av.parceiro_id not in visiveis_ids:
+                messages.error(request, "Avaliação inválida para envio WhatsApp.")
+            else:
+                sit = situacao_bko(bool(av.parceiro.bko_ativo), av.faixa)
+                resumo = enviar_whatsapp_bko(
+                    av, competencia, request.user, situacao=sit
+                )
+                if resumo.enviados:
+                    messages.success(
+                        request,
+                        f"WhatsApp BKO enviado: {'; '.join(resumo.detalhes[:3])}",
+                    )
+                elif resumo.erros:
+                    messages.error(
+                        request,
+                        f"Falha no WhatsApp BKO: {'; '.join(resumo.detalhes[:3])}",
+                    )
+                else:
+                    messages.warning(
+                        request,
+                        f"Nada enviado: {'; '.join(resumo.detalhes[:3]) or 'sem destino.'}",
+                    )
+            return redirect(
+                f"{request.path}?anomes={competencia.anomes}"
+                f"&situacao={situacao_redir}&escopo={escopo_redir}"
+            )
         return redirect(f"{request.path}?anomes={competencia.anomes}")
 
     situacao_filtro = (request.GET.get("situacao") or SITUACAO_PARTICIPA).strip()
@@ -229,7 +277,6 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
         sit = situacao_bko(bool(av.parceiro.bko_ativo), av.faixa)
         av.situacao = sit
         av.situacao_label = situacao_bko_label(sit)
-        av.whatsapp_url = url_whatsapp_bko(av, competencia, situacao=sit)
 
     contadores = {
         SITUACAO_PARTICIPA: sum(1 for av in todas if av.parceiro.bko_ativo),

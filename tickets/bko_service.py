@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 from datetime import date
 from typing import Any
-from urllib.parse import quote
 
 from django.db import transaction
 from django.db.models import Avg
@@ -89,9 +88,8 @@ def _fmt_pts(valor: float | None) -> str:
     return f"{float(valor):.1f}".replace(".", ",")
 
 
-def telefone_whatsapp_parceiro(parceiro: Parceiro) -> str:
-    """Melhor telefone do PDV para wa.me (empresário → backoffice → telefone do cadastro)."""
-    # Usa prefetch de parceiro.contatos quando disponível.
+def destino_whatsapp_parceiro(parceiro: Parceiro) -> tuple[str, str]:
+    """Melhor destino do PDV (jid, nome): empresário → contato → telefone do cadastro."""
     contatos = [
         c
         for c in parceiro.contatos.all()
@@ -103,9 +101,21 @@ def telefone_whatsapp_parceiro(parceiro: Parceiro) -> str:
     for c in preferidos + outros:
         jid = jid_individual(c.telefone)
         if len(jid) >= 12:
-            return jid
+            return jid, (c.nome or "Contato").strip()
     jid = jid_individual(getattr(parceiro, "telefone", "") or "")
-    return jid if len(jid) >= 12 else ""
+    if len(jid) >= 12:
+        nome = (
+            (getattr(parceiro, "contato_nome", "") or "").strip()
+            or parceiro.nome
+            or "Parceiro"
+        )
+        return jid, nome
+    return "", ""
+
+
+def telefone_whatsapp_parceiro(parceiro: Parceiro) -> str:
+    jid, _ = destino_whatsapp_parceiro(parceiro)
+    return jid
 
 
 def montar_mensagem_whatsapp_bko(
@@ -166,21 +176,38 @@ def montar_mensagem_whatsapp_bko(
     return "\n".join(linhas)
 
 
-def url_whatsapp_bko(
+def enviar_whatsapp_bko(
     avaliacao: BkoAvaliacaoParceiro,
     competencia: BkoCompetencia,
+    user,
     *,
     situacao: str | None = None,
-    telefone: str | None = None,
-) -> str:
-    """Link wa.me com texto preenchido. Sem telefone, abre o WhatsApp para escolher o contato."""
-    texto = montar_mensagem_whatsapp_bko(
+):
+    """Envia o scorecard BKO pelo WhatsApp Evolution da instância logada."""
+    from gestao.messaging.envio import DestinoEnvio, ResumoEnvio, _enviar_para_lista
+    from gestao.models import EnvioWhatsApp
+
+    mensagem = montar_mensagem_whatsapp_bko(
         avaliacao, competencia, situacao=situacao
     )
-    jid = (telefone or "").strip() or telefone_whatsapp_parceiro(avaliacao.parceiro)
-    if jid:
-        return f"https://wa.me/{jid}?text={quote(texto)}"
-    return f"https://wa.me/?text={quote(texto)}"
+    jid, nome = destino_whatsapp_parceiro(avaliacao.parceiro)
+    if not jid:
+        return ResumoEnvio(
+            erros=1,
+            detalhes=[
+                f"{avaliacao.parceiro.nome}: sem WhatsApp cadastrado "
+                "(contato empresário/backoffice ou telefone do PDV)."
+            ],
+        )
+    return _enviar_para_lista(
+        tipo=EnvioWhatsApp.Tipo.LIVRE,
+        mensagem=mensagem,
+        destinos=[
+            DestinoEnvio(jid=jid, nome=nome, parceiro=avaliacao.parceiro)
+        ],
+        parceiro=avaliacao.parceiro,
+        user=user,
+    )
 
 
 def anomes_atual(hoje: date | None = None) -> int:
