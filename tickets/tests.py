@@ -4335,6 +4335,19 @@ class ProjetoBkoTests(TestCase):
             percentual=6.5,
             total_faturas=100,
             total_abertas=7,
+            detalhes={
+                "meses": [
+                    {
+                        "mes": "Set/2026",
+                        "mes_yyyymm": "202609",
+                        "total": 100,
+                        "abertas": 7,
+                        "pagas": 93,
+                        "perc_aberto": 6.5,
+                        "faixas": {},
+                    }
+                ]
+            },
         )
         RelatorioFPD.objects.create(
             lote=lote,
@@ -4345,6 +4358,19 @@ class ProjetoBkoTests(TestCase):
             percentual=9.0,
             total_faturas=100,
             total_abertas=9,
+            detalhes={
+                "meses": [
+                    {
+                        "mes": "Set/2026",
+                        "mes_yyyymm": "202609",
+                        "total": 100,
+                        "abertas": 9,
+                        "pagas": 91,
+                        "perc_aberto": 9.0,
+                        "faixas": {},
+                    }
+                ]
+            },
         )
         HistoricoOSAB.objects.create(
             parceiro=self.pdv,
@@ -4356,7 +4382,8 @@ class ProjetoBkoTests(TestCase):
         av = BkoAvaliacaoParceiro.objects.get(
             competencia=self.competencia, parceiro=self.pdv
         )
-        self.assertEqual(av.spd_pct, 6.5)
+        # Safra set/2026: abertas/total (7/100 e 9/100), não o % consolidado do lote
+        self.assertEqual(av.spd_pct, 7.0)
         self.assertEqual(av.fpd_pct, 9.0)
         self.assertEqual(av.aproveitamento_pct, 75.0)
         self.assertEqual(av.origem_spd, BkoAvaliacaoParceiro.Origem.AUTO)
@@ -4391,6 +4418,7 @@ class ProjetoBkoTests(TestCase):
         lote = LoteImportacao.objects.create(
             tipo=LoteImportacao.Tipo.FPD, arquivo_nome="c.xlsx", ok=True
         )
+        # Competência 202611 → safra que fecha = 202609 (set/2026)
         RelatorioFPD.objects.create(
             lote=lote,
             parceiro=self.pdv,
@@ -4400,6 +4428,28 @@ class ProjetoBkoTests(TestCase):
             percentual=10,
             total_faturas=100,
             total_abertas=10,
+            detalhes={
+                "meses": [
+                    {
+                        "mes": "Set/2026",
+                        "mes_yyyymm": "202609",
+                        "total": 100,
+                        "abertas": 10,
+                        "pagas": 90,
+                        "perc_aberto": 10.0,
+                        "faixas": {},
+                    },
+                    {
+                        "mes": "Nov/2026",
+                        "mes_yyyymm": "202611",
+                        "total": 50,
+                        "abertas": 40,
+                        "pagas": 10,
+                        "perc_aberto": 80.0,
+                        "faixas": {},
+                    },
+                ]
+            },
         )
         RelatorioFPD.objects.create(
             lote=lote,
@@ -4410,6 +4460,19 @@ class ProjetoBkoTests(TestCase):
             percentual=20,
             total_faturas=100,
             total_abertas=20,
+            detalhes={
+                "meses": [
+                    {
+                        "mes": "Set/2026",
+                        "mes_yyyymm": "202609",
+                        "total": 100,
+                        "abertas": 20,
+                        "pagas": 80,
+                        "perc_aberto": 20.0,
+                        "faixas": {},
+                    }
+                ]
+            },
         )
         RelatorioFPD.objects.create(
             lote=lote,
@@ -4420,32 +4483,45 @@ class ProjetoBkoTests(TestCase):
             percentual=5,
             total_faturas=200,
             total_abertas=10,
+            detalhes={
+                "meses": [
+                    {
+                        "mes": "Set/2026",
+                        "mes_yyyymm": "202609",
+                        "total": 200,
+                        "abertas": 10,
+                        "pagas": 190,
+                        "perc_aberto": 5.0,
+                        "faixas": {},
+                    }
+                ]
+            },
         )
-        # OSAB antiga de outro PDV não deve entrar (sem anomes da competência)
-        HistoricoOSAB.objects.create(
-            parceiro=outro,
-            descricao_pdv="OUTRO VELHO",
-            realizado_vl=1000,
-            realizado_gross=10,
-            detalhes={"ano": 2025, "mes": 1, "anomes": 202501},
-        )
-        HistoricoOSAB.objects.create(
-            parceiro=self.pdv,
-            descricao_pdv=self.pdv.nome,
-            realizado_vl=100,
-            realizado_gross=80,
-            detalhes={"ano": 2026, "mes": 11, "anomes": 202611, "total_vl": 100, "total_gross": 80},
-        )
-        HistoricoOSAB.objects.create(
-            parceiro=outro,
-            descricao_pdv=outro.nome,
-            realizado_vl=100,
-            realizado_gross=60,
-            detalhes={"ano": 2026, "mes": 11, "anomes": 202611, "total_vl": 100, "total_gross": 60},
-        )
+        from datetime import datetime, timezone as dt_tz
+
+        from gestao.models import VendaOSAB
+
+        # VL = abertura nov; Gross = fechamento nov + Concluído (regra da msg OSAB)
+        for i in range(10):
+            VendaOSAB.objects.create(
+                pedido=f"VL{i}",
+                pdv_nome=self.pdv.nome,
+                parceiro=self.pdv,
+                data_abertura=datetime(2026, 11, 5, tzinfo=dt_tz.utc),
+                situacao="Em andamento",
+            )
+        for i in range(7):
+            VendaOSAB.objects.create(
+                pedido=f"GR{i}",
+                pdv_nome=self.pdv.nome,
+                parceiro=self.pdv,
+                data_abertura=datetime(2026, 10, 1, tzinfo=dt_tz.utc),
+                data_fechamento=datetime(2026, 11, 10, tzinfo=dt_tz.utc),
+                situacao="Concluído",
+            )
         out = sincronizar_avaliacoes(self.competencia)
         self.competencia.refresh_from_db()
-        # SPD = (10+20)/(100+100)=15%; FPD=10/200=5%; Aprov msg WPP = 140/200=70%
+        # SPD safra set/26 = (10+20)/200=15%; FPD=10/200=5%; Aprov=7/10=70%
         self.assertEqual(self.competencia.canal_spd, 15.0)
         self.assertEqual(self.competencia.canal_fpd, 5.0)
         self.assertEqual(self.competencia.canal_aproveitamento, 70.0)

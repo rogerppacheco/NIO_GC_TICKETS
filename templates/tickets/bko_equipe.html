@@ -59,8 +59,8 @@
   <div class="panel-h"><h2>Canal Local · {{ label_anomes }}</h2></div>
   <div class="panel-b">
     <p class="help" style="margin-top:0">
-      SPD/FPD = mesma conta do relatório por PDV (abertas ÷ total), só do último lote FPD.
-      Aproveitamento = mesma fórmula da mensagem OSAB no WhatsApp (gross ÷ VL), do mês da competência.
+      SPD/FPD = safra que fecha em ~60 dias (competência − 2 meses; ex.: 11/2026 → set/2026), abertas ÷ total.
+      Aproveitamento = Gross (DATA_FECHAMENTO + Concluído) ÷ VL (DATA_ABERTURA, status válidos) do mês da competência.
       Atualizam a cada importação ou em <strong>Sincronizar fontes</strong>. Match e Churn continuam manuais.
     </p>
     <form method="post" class="form-grid">

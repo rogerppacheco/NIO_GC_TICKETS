@@ -177,7 +177,33 @@ def aplicar_pontos(avaliacao: BkoAvaliacaoParceiro, competencia: BkoCompetencia)
     return avaliacao
 
 
-def _fpd_mais_recente(parceiro_id: int, indicador: str) -> float | None:
+def _safra_fpd_yyyymm(competencia: BkoCompetencia | None = None) -> str:
+    """Safra que fecha em ~60 dias: competência − 2 meses (ex.: 11/2026 → 09/2026)."""
+    if competencia is not None:
+        return f"{anomes_menos(int(competencia.anomes), 2):06d}"
+    from gestao.fpd_format import mes_tratar_yyyymm
+
+    return mes_tratar_yyyymm()
+
+
+def _totais_mes_fpd(rel: RelatorioFPD, mes_yyyymm: str) -> tuple[int, int] | None:
+    from gestao.fpd_format import mes_para_yyyymm
+
+    alvo = mes_para_yyyymm(mes_yyyymm)
+    for m in (rel.detalhes or {}).get("meses") or []:
+        if mes_para_yyyymm(m.get("mes_yyyymm") or m.get("mes")) == alvo:
+            return int(m.get("total") or 0), int(m.get("abertas") or 0)
+    return None
+
+
+def _fpd_mais_recente(
+    parceiro_id: int,
+    indicador: str,
+    mes_yyyymm: str | None = None,
+) -> float | None:
+    """% do PDV na safra que fecha (MES_VENC), igual à visão do relatório FPD."""
+    from gestao.fpd_format import visao_fpd
+
     row = (
         RelatorioFPD.objects.filter(
             parceiro_id=parceiro_id,
@@ -187,7 +213,13 @@ def _fpd_mais_recente(parceiro_id: int, indicador: str) -> float | None:
         .order_by("-criado_em")
         .first()
     )
-    return float(row.percentual) if row else None
+    if not row:
+        return None
+    mes = mes_yyyymm or _safra_fpd_yyyymm()
+    visao = visao_fpd(row, mes)
+    if visao is None:
+        return None
+    return round(float(visao["percentual"]), 2)
 
 
 def _ultimo_lote_fpd_id() -> int | None:
@@ -201,27 +233,35 @@ def _ultimo_lote_fpd_id() -> int | None:
     return lote.pk if lote else None
 
 
-def _canal_indicador_fpd(indicador: str) -> float | None:
+def _canal_indicador_fpd(
+    indicador: str,
+    mes_yyyymm: str | None = None,
+) -> float | None:
     """
-    Mesma conta do relatório por PDV: abertas / total × 100.
-    Usa só o último lote FPD ok (base que acabou de subir).
+    Mesma conta do relatório por PDV: abertas / total × 100,
+    só na safra que fecha (ex.: set/2026) e só no último lote FPD.
     """
     lote_id = _ultimo_lote_fpd_id()
     if not lote_id:
         return None
+    mes = mes_yyyymm or _safra_fpd_yyyymm()
     qs = RelatorioFPD.objects.filter(
         lote_id=lote_id,
         indicador=indicador,
         segmento=RelatorioFPD.Segmento.TODOS,
         parceiro_id__isnull=False,
-    ).only("total_faturas", "total_abertas")
+    ).only("detalhes", "total_faturas", "total_abertas")
     total = abertas = 0
+    achou_mes = False
     for row in qs:
-        total += int(row.total_faturas or 0)
-        abertas += int(row.total_abertas or 0)
-    if total <= 0:
+        totais = _totais_mes_fpd(row, mes)
+        if totais is None:
+            continue
+        achou_mes = True
+        total += totais[0]
+        abertas += totais[1]
+    if not achou_mes or total <= 0:
         return None
-    # Igual a perc_pdv = (total_ab / total_fat * 100) em pipelines/fpd.py
     return round(abertas / total * 100.0, 2)
 
 
@@ -300,24 +340,64 @@ def _historicos_osab_canal(competencia: BkoCompetencia | None = None):
 
 
 def _canal_aproveitamento_osab(competencia: BkoCompetencia | None = None) -> float | None:
-    """Canal = Σ gross / Σ VL, igual à msg WPP agregada da última OSAB."""
-    historicos = _historicos_osab_canal(competencia)
-    if not historicos:
-        return None
-    # 1 registro por parceiro (já ordenado do mais recente)
-    vistos: set[int] = set()
-    total_vl = total_gross = 0.0
-    for hist in historicos:
-        pid = hist.parceiro_id
-        if pid in vistos:
-            continue
-        vistos.add(pid)
-        vl, gross = _vl_gross_osab(hist)
-        if vl <= 0:
-            continue
-        total_vl += vl
-        total_gross += gross
-    return _aproveitamento_pct(total_vl, total_gross)
+    """
+    Canal = Gross ÷ VL × 100, mesma regra da msg WhatsApp OSAB:
+    - VL = pedidos com DATA_ABERTURA no mês (exceto status ignorados)
+    - Gross = pedidos com DATA_FECHAMENTO no mês e situação Concluído
+    Conta direto na VendaOSAB do mês da competência (evita misturar histórico antigo).
+    """
+    from gestao.models import VendaOSAB
+    from gestao.pipelines.osab import STATUS_IGNORADOS
+
+    if competencia is None:
+        historicos = _historicos_osab_canal(None)
+        if not historicos:
+            return None
+        vistos: set[int] = set()
+        total_vl = total_gross = 0.0
+        for hist in historicos:
+            if hist.parceiro_id in vistos:
+                continue
+            vistos.add(hist.parceiro_id)
+            vl, gross = _vl_gross_osab(hist)
+            if vl <= 0:
+                continue
+            total_vl += vl
+            total_gross += gross
+        return _aproveitamento_pct(total_vl, total_gross)
+
+    ano, mes = divmod(int(competencia.anomes), 100)
+    vl_qs = (
+        VendaOSAB.objects.filter(
+            data_abertura__year=ano,
+            data_abertura__month=mes,
+        )
+        .exclude(pdv_nome="")
+        .exclude(situacao="")
+        .exclude(situacao__isnull=True)
+    )
+    for st in STATUS_IGNORADOS:
+        vl_qs = vl_qs.exclude(situacao=st)
+    total_vl = vl_qs.count()
+
+    from django.db.models.functions import Lower
+
+    gross_qs = VendaOSAB.objects.filter(
+        data_fechamento__year=ano,
+        data_fechamento__month=mes,
+    ).exclude(pdv_nome="")
+    # Mesma regra da msg: situacao "concluído" / "concluido"
+    total_gross = gross_qs.annotate(sit=Lower("situacao")).filter(
+        sit__in=["concluído", "concluido"]
+    ).count()
+
+    logger.info(
+        "BKO aproveitamento canal anomes=%s vl=%s gross=%s (oficial tipicamente abertos/concluídos do mês)",
+        competencia.anomes,
+        total_vl,
+        total_gross,
+    )
+    return _aproveitamento_pct(float(total_vl), float(total_gross))
 
 
 def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float | None]:
@@ -333,8 +413,9 @@ def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float |
             "atualizado": False,
         }
 
-    spd = _canal_indicador_fpd(RelatorioFPD.Indicador.SPD)
-    fpd = _canal_indicador_fpd(RelatorioFPD.Indicador.FPD)
+    safra = _safra_fpd_yyyymm(competencia)
+    spd = _canal_indicador_fpd(RelatorioFPD.Indicador.SPD, safra)
+    fpd = _canal_indicador_fpd(RelatorioFPD.Indicador.FPD, safra)
     apr = _canal_aproveitamento_osab(competencia)
 
     campos: list[str] = []
@@ -438,8 +519,17 @@ def sincronizar_avaliacoes(
                 setattr(av, origem_campo, BkoAvaliacaoParceiro.Origem.AUTO)
                 dirty = True
 
-        set_auto("spd_pct", "origem_spd", _fpd_mais_recente(p.pk, RelatorioFPD.Indicador.SPD))
-        set_auto("fpd_pct", "origem_fpd", _fpd_mais_recente(p.pk, RelatorioFPD.Indicador.FPD))
+        safra_pdv = _safra_fpd_yyyymm(competencia)
+        set_auto(
+            "spd_pct",
+            "origem_spd",
+            _fpd_mais_recente(p.pk, RelatorioFPD.Indicador.SPD, safra_pdv),
+        )
+        set_auto(
+            "fpd_pct",
+            "origem_fpd",
+            _fpd_mais_recente(p.pk, RelatorioFPD.Indicador.FPD, safra_pdv),
+        )
         set_auto("aproveitamento_pct", "origem_aproveitamento", _aproveitamento_osab(p.pk))
         set_auto("churn_m3_vol_pct", "origem_churn", _churn_m3_vol(p.pk, competencia.anomes))
 
