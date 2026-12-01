@@ -432,6 +432,15 @@ class SysmapImportTests(TestCase):
             terceiro_elegivel_capilaridade("Desativado", "Ativo", "Alocado")
         )
 
+    def test_cargos_externos_contam_como_vendedor_capilaridade(self):
+        from gestao.terceiros import cargo_elegivel_capilaridade
+
+        self.assertTrue(cargo_elegivel_capilaridade("VENDEDOR"))
+        self.assertTrue(cargo_elegivel_capilaridade("VENDEDOR EXTERNO"))
+        self.assertTrue(cargo_elegivel_capilaridade("parceiro comercial externo"))
+        self.assertFalse(cargo_elegivel_capilaridade("OPERADOR BACK-OFFICE"))
+        self.assertFalse(cargo_elegivel_capilaridade("CONSULTOR"))
+
     def test_consolidacao_prefere_linha_desativada_recente(self):
         arquivo = _xlsx(
             [

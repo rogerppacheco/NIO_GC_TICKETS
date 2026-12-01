@@ -13,8 +13,17 @@ from .parceiros import indice_parceiros, resolver_parceiro_id
 from .sysmap_sanitize import sanitizar_planilha_sysmap
 
 CARGO_VENDEDOR_CTPS = "VENDEDOR"
+CARGO_VENDEDOR_EXTERNO = "VENDEDOR EXTERNO"
+CARGO_PARCEIRO_COMERCIAL_EXTERNO = "PARCEIRO COMERCIAL EXTERNO"
 CARGO_OPERADOR_BACKOFFICE_INDICADOR = "OPERADOR BACK-OFFICE INDICADOR"
 CARGO_OPERADOR_VENDA_INTERNA = "OPERADOR VENDA INTERNA"
+CARGOS_VENDEDOR_CAPILARIDADE = frozenset(
+    {
+        CARGO_VENDEDOR_CTPS,
+        CARGO_VENDEDOR_EXTERNO,
+        CARGO_PARCEIRO_COMERCIAL_EXTERNO,
+    }
+)
 CARGOS_AUDITORIA_DEDICADOS = frozenset(
     {CARGO_OPERADOR_BACKOFFICE_INDICADOR, CARGO_OPERADOR_VENDA_INTERNA}
 )
@@ -58,9 +67,12 @@ def cargo_eh_supervisor(cargo) -> bool:
 
 
 def cargo_elegivel_capilaridade(cargo) -> bool:
-    """Volume de capilaridade: VENDEDOR e variações (ex. VENDEDOR EXTERNO)."""
+    """Volume de capilaridade: VENDEDOR, VENDEDOR EXTERNO e PARCEIRO COMERCIAL EXTERNO."""
     cargo_norm = normalizar_cargo_ctps(cargo)
-    return cargo_norm == CARGO_VENDEDOR_CTPS or cargo_norm.startswith(f"{CARGO_VENDEDOR_CTPS} ")
+    if cargo_norm in CARGOS_VENDEDOR_CAPILARIDADE:
+        return True
+    # Variações futuras ainda prefixadas com VENDEDOR (ex. VENDEDOR EXTERNO REGIONAL).
+    return cargo_norm.startswith(f"{CARGO_VENDEDOR_CTPS} ")
 
 
 def _funcional_elegivel(situacao_funcional) -> bool:
