@@ -1480,6 +1480,24 @@ class FpdChurnTests(TestCase):
         self.assertEqual(data["progresso"], 40)
         self.assertIn("PDVs", data["etapa"])
 
+    def test_osab_status_api(self):
+        user = get_user_model().objects.create_user("osabstatus", password="x")
+        PerfilStaff.objects.create(user=user, papel=PerfilStaff.Papel.ESPECIALISTA)
+        LoteImportacao.objects.create(
+            tipo="osab",
+            arquivo_nome="osab.xlsx",
+            ok=False,
+            resumo={"status": "processando", "progresso": 55, "etapa": "Gravando vendas 1000/2000"},
+            criado_por=user,
+        )
+        self.client.force_login(user)
+        resp = self.client.get(reverse("gestao_osab_status"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["pending"])
+        self.assertEqual(data["progresso"], 55)
+        self.assertIn("Gravando", data["etapa"])
+
     def test_fpd_base_grande_nao_apaga_indicador_ausente(self):
         """Base nacional com só SPD na janela não pode sumir com o FPD da carteira."""
         mes = timezone.localdate().strftime("%m/%Y")

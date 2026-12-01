@@ -28,22 +28,42 @@
 <div class="panel" style="margin-bottom:1rem">
   <div class="panel-h"><h2>Importar OSAB</h2></div>
   <div class="panel-b">
-    <form method="post" enctype="multipart/form-data">
+    <form method="post" enctype="multipart/form-data" id="osab-import-form">
       {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
       {{ form.arquivo }}
       <p class="help">Arquivo .xlsb/.xlsx do e-mail ou export do Power BI (os nomes das colunas podem diferir; o sistema normaliza). A importação fica na gerência selecionada (P, PP, …) e não apaga a base da outra. Merge por PEDIDO + DT_REF. Recalcula capilaridade e VL/Gross. Cadastra PDVs novos da coluna DESCRICAO/<code>nm_pdv_rel</code> com o código da coluna <code>PDV_SAP</code> (especialista via <code>nm_gc</code>), sem apagar os atuais. Códigos temporários <code>OSAB-…</code> passam a ser o PDV_SAP neste import. O processamento roda em segundo plano (Celery) para não derrubar o site.</p>
-      <button class="btn btn-primary" type="submit" style="margin-top:0.7rem">Atualizar base OSAB</button>
+      {% with pct=lote_pendente.resumo.progresso|default:0 %}
+      <button
+        class="btn btn-primary import-progress-btn{% if lote_pendente %} is-busy{% endif %}"
+        type="submit"
+        id="osab-import-btn"
+        style="margin-top:0.7rem"
+        {% if lote_pendente %}disabled{% endif %}
+        data-status-url="{% url 'gestao_osab_status' %}"
+        data-pending="{% if lote_pendente %}1{% else %}0{% endif %}"
+        aria-live="polite"
+      >
+        <span class="import-progress-btn__fill" id="osab-import-fill" style="width:{% if lote_pendente %}{{ pct }}{% else %}0{% endif %}%"></span>
+        <span class="import-progress-btn__label" id="osab-import-label">
+          {% if lote_pendente %}
+            {{ pct }}%{% if lote_pendente.resumo.etapa %} · {{ lote_pendente.resumo.etapa }}{% endif %}
+          {% else %}
+            Atualizar base OSAB
+          {% endif %}
+        </span>
+      </button>
+      {% endwith %}
     </form>
     {% if lote_pendente %}
-    <p class="help" style="margin:0.7rem 0 0;color:var(--warn,#b45309)">
-      Importação em andamento: <strong>{{ lote_pendente.arquivo_nome }}</strong>
-      ({{ lote_pendente.resumo.status|default:"enfileirado" }}) · enviada em {{ lote_pendente.criado_em|date:"d/m/Y H:i" }}.
-      Atualize a página em alguns minutos.
+    <p class="help import-progress-status" id="osab-import-status" style="color:var(--warn,#b45309)">
+      Importando <strong>{{ lote_pendente.arquivo_nome }}</strong> · enviada em {{ lote_pendente.criado_em|date:"d/m/Y H:i" }}.
     </p>
     {% elif ultimo_lote_osab and not ultimo_lote_osab.ok and ultimo_lote_osab.erro %}
-    <p class="help" style="margin:0.7rem 0 0;color:#b91c1c">
+    <p class="help import-progress-status" id="osab-import-status" style="color:#b91c1c">
       Última tentativa falhou ({{ ultimo_lote_osab.criado_em|date:"d/m/Y H:i" }}): {{ ultimo_lote_osab.erro|truncatechars:240 }}
     </p>
+    {% else %}
+    <p class="help import-progress-status" id="osab-import-status" hidden></p>
     {% endif %}
     {% include "gestao/_ultima_importacao.html" %}
   </div>
@@ -51,10 +71,86 @@
 {% else %}
 {% if lote_pendente %}
 <p class="help" style="margin:0 0 1rem;color:var(--warn,#b45309)">
-  Importação OSAB em andamento: <strong>{{ lote_pendente.arquivo_nome }}</strong> — atualize em alguns minutos.
+  Importação OSAB em andamento: <strong>{{ lote_pendente.arquivo_nome }}</strong>
+  {% if lote_pendente.resumo.progresso %} — {{ lote_pendente.resumo.progresso }}%{% endif %}
+  {% if lote_pendente.resumo.etapa %} · {{ lote_pendente.resumo.etapa }}{% endif %}
 </p>
 {% endif %}
 {% include "gestao/_ultima_importacao.html" %}
+{% endif %}
+{% if form or lote_pendente %}
+<script>
+(function() {
+  const importBtn = document.getElementById('osab-import-btn');
+  const importFill = document.getElementById('osab-import-fill');
+  const importLabel = document.getElementById('osab-import-label');
+  const importStatus = document.getElementById('osab-import-status');
+  const importForm = document.getElementById('osab-import-form');
+  let seenPending = false;
+
+  function setBusy(busy, pct, label, detail, tone) {
+    if (!importBtn) return;
+    importBtn.classList.toggle('is-busy', !!busy);
+    importBtn.disabled = !!busy;
+    if (importFill) importFill.style.width = Math.max(0, Math.min(100, pct || 0)) + '%';
+    if (importLabel) importLabel.textContent = label || (busy ? 'Importando…' : 'Atualizar base OSAB');
+    if (importStatus && detail) {
+      importStatus.hidden = false;
+      importStatus.textContent = detail;
+      importStatus.style.color = tone || '';
+    }
+  }
+
+  async function pollStatus() {
+    if (!importBtn) return;
+    const url = importBtn.dataset.statusUrl;
+    if (!url) return;
+    try {
+      const res = await fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.pending) {
+        seenPending = true;
+        const pct = data.progresso || 0;
+        const etapa = data.etapa || 'Processando…';
+        setBusy(true, pct, pct + '% · ' + etapa, 'Importando ' + (data.arquivo || 'OSAB') + ' · ' + etapa, 'var(--warn,#b45309)');
+        return;
+      }
+      if (seenPending || importBtn.dataset.pending === '1') {
+        if (data.status === 'ok') {
+          const v = data.vendas || {};
+          const resumo = data.aviso || (
+            'Concluído: +' + (v.inseridos || 0) + ' / ~' + (v.atualizados || 0) + ' atualizados'
+          );
+          setBusy(true, 100, '100% · Concluído', resumo, '');
+          window.setTimeout(function() { window.location.reload(); }, 700);
+          return;
+        }
+        if (data.status === 'erro') {
+          setBusy(false, 0, 'Atualizar base OSAB', data.erro || 'Falha no import OSAB.', '#b91c1c');
+          importBtn.dataset.pending = '0';
+        }
+      }
+    } catch (e) { /* rede transitória */ }
+  }
+
+  if (importForm && importBtn) {
+    importForm.addEventListener('submit', function() {
+      const fileInput = importForm.querySelector('input[type="file"]');
+      if (fileInput && !fileInput.files.length) return;
+      setBusy(true, 2, 'Enviando arquivo…', 'Enviando planilha para a fila…', 'var(--warn,#b45309)');
+    });
+  }
+
+  if (importBtn && importBtn.dataset.pending === '1') {
+    seenPending = true;
+    pollStatus();
+    window.setInterval(pollStatus, 1500);
+  } else if (importBtn) {
+    window.setInterval(pollStatus, 4000);
+  }
+})();
+</script>
 {% endif %}
 {% if pode_importar and cadastro_osab %}
 <div class="panel" style="margin-bottom:1rem">

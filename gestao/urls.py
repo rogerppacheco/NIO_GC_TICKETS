@@ -7,6 +7,7 @@ urlpatterns = [
     path("gerencia/", views.gerencia_ativa_view, name="gestao_gerencia"),
     path("sysmap/", views.importar_sysmap_view, name="gestao_sysmap"),
     path("osab/", views.osab_view, name="gestao_osab"),
+    path("osab/status/", views.osab_import_status, name="gestao_osab_status"),
     path("resultados/", views.resultados_view, name="gestao_resultados"),
     path("resultados/ranking-preview/", views.ranking_preview, name="gestao_ranking_preview"),
     path("resultados/parcial-preview/", views.parcial_preview, name="gestao_parcial_preview"),

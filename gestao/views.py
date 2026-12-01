@@ -642,8 +642,7 @@ def osab_view(request: HttpRequest) -> HttpResponse:
                     messages.success(
                         request,
                         f"OSAB enfileirada ({mes:02d}/{ano}): {lote.arquivo_nome}. "
-                        "O processamento roda em segundo plano — atualize a página "
-                        "em 1–3 minutos para ver o resultado (evita estouro de memória no upload).",
+                        "Acompanhe o progresso no botão.",
                     )
                     return _voltar(request, "gestao_osab")
                 except Exception as exc:
@@ -1355,7 +1354,7 @@ def _pode_email_fpd(request) -> bool:
     return tem_acesso_interno(request.user) and smtp_configurado()
 
 
-def _fpd_status_payload(lote: LoteImportacao | None) -> dict:
+def _lote_import_status_payload(lote: LoteImportacao | None) -> dict:
     if lote is None:
         return {
             "pending": False,
@@ -1369,6 +1368,7 @@ def _fpd_status_payload(lote: LoteImportacao | None) -> dict:
             "erro": "",
             "pdvs": None,
             "relatorios": None,
+            "vendas": None,
         }
     resumo = lote.resumo or {}
     status = (resumo.get("status") or ("ok" if lote.ok else "erro")).strip()
@@ -1378,6 +1378,11 @@ def _fpd_status_payload(lote: LoteImportacao | None) -> dict:
         progresso = int(progresso) if progresso is not None else (100 if lote.ok else 0)
     except (TypeError, ValueError):
         progresso = 100 if lote.ok else 0
+    vendas = resumo.get("vendas") if isinstance(resumo.get("vendas"), dict) else None
+    osab = resumo.get("osab") if isinstance(resumo.get("osab"), dict) else {}
+    pdvs = resumo.get("pdvs")
+    if pdvs is None:
+        pdvs = osab.get("pdvs")
     return {
         "pending": pending,
         "lote_id": lote.id,
@@ -1388,19 +1393,19 @@ def _fpd_status_payload(lote: LoteImportacao | None) -> dict:
         "ok": lote.ok if status in {"ok", "erro"} or lote.ok else None,
         "aviso": (resumo.get("aviso") or lote.erro or "")[:500],
         "erro": (lote.erro or "")[:500] if status == "erro" or (not lote.ok and not pending) else "",
-        "pdvs": resumo.get("pdvs"),
+        "pdvs": pdvs,
         "relatorios": resumo.get("relatorios"),
+        "vendas": vendas,
         "criado_em": lote.criado_em.isoformat() if lote.criado_em else "",
     }
 
 
-@login_required
-def fpd_import_status(request: HttpRequest) -> HttpResponse:
+def _import_status_json(tipo: str):
     from django.http import JsonResponse
 
     pendente = (
         LoteImportacao.objects.filter(
-            tipo=LoteImportacao.Tipo.FPD,
+            tipo=tipo,
             ok=False,
             resumo__status__in=["enfileirado", "processando"],
         )
@@ -1408,13 +1413,23 @@ def fpd_import_status(request: HttpRequest) -> HttpResponse:
         .first()
     )
     if pendente is not None:
-        return JsonResponse(_fpd_status_payload(pendente))
+        return JsonResponse(_lote_import_status_payload(pendente))
     ultimo = (
-        LoteImportacao.objects.filter(tipo=LoteImportacao.Tipo.FPD)
+        LoteImportacao.objects.filter(tipo=tipo)
         .order_by("-criado_em")
         .first()
     )
-    return JsonResponse(_fpd_status_payload(ultimo))
+    return JsonResponse(_lote_import_status_payload(ultimo))
+
+
+@login_required
+def fpd_import_status(request: HttpRequest) -> HttpResponse:
+    return _import_status_json(LoteImportacao.Tipo.FPD)
+
+
+@login_required
+def osab_import_status(request: HttpRequest) -> HttpResponse:
+    return _import_status_json(LoteImportacao.Tipo.OSAB)
 
 
 @login_required

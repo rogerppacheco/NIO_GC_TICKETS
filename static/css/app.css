@@ -3028,14 +3028,16 @@ body.page-fpd .gestao-escopo + .help { display: none; }
   align-items: flex-end;
   gap: 0.4rem;
 }
-.fpd-import-btn {
+.fpd-import-btn,
+.import-progress-btn {
   position: relative;
   overflow: hidden;
   min-width: 11.5rem;
   justify-content: center;
   isolation: isolate;
 }
-.fpd-import-btn__fill {
+.fpd-import-btn__fill,
+.import-progress-btn__fill {
   position: absolute;
   inset: 0 auto 0 0;
   width: 0;
@@ -3044,19 +3046,23 @@ body.page-fpd .gestao-escopo + .help { display: none; }
   z-index: 0;
   pointer-events: none;
 }
-.fpd-import-btn.is-busy {
+.fpd-import-btn.is-busy,
+.import-progress-btn.is-busy {
   cursor: progress;
   opacity: 1;
 }
-.fpd-import-btn.is-busy .fpd-import-btn__fill {
+.fpd-import-btn.is-busy .fpd-import-btn__fill,
+.import-progress-btn.is-busy .import-progress-btn__fill {
   background: rgba(255, 255, 255, 0.34);
 }
-.fpd-import-btn__label {
+.fpd-import-btn__label,
+.import-progress-btn__label {
   position: relative;
   z-index: 1;
   white-space: nowrap;
 }
-.fpd-import-status {
+.fpd-import-status,
+.import-progress-status {
   margin: 0.4rem 0 0;
   flex-basis: 100%;
 }

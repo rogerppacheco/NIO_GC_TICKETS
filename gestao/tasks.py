@@ -41,6 +41,8 @@ def importar_osab_task(
 
     resumo_base = dict(lote.resumo or {})
     resumo_base["status"] = "processando"
+    resumo_base["progresso"] = 1
+    resumo_base["etapa"] = "Iniciando…"
     resumo_base["task_id"] = getattr(self.request, "id", "") or ""
     lote.resumo = resumo_base
     lote.ok = False
@@ -55,6 +57,7 @@ def importar_osab_task(
                 ano,
                 mes,
                 gerencia=gerencia or lote.gerencia or "",
+                lote=lote,
             )
         vendas = resumo.get("vendas") or {}
         aviso = (resumo.get("aviso") or "").strip()
@@ -63,6 +66,8 @@ def importar_osab_task(
         lote.resumo = {
             **resumo,
             "status": "ok",
+            "progresso": 100,
+            "etapa": "Concluído",
             "storage_path": storage_path,
             "task_id": getattr(self.request, "id", "") or "",
         }
@@ -81,6 +86,8 @@ def importar_osab_task(
         lote.resumo = {
             **(lote.resumo or {}),
             "status": "erro",
+            "progresso": int((lote.resumo or {}).get("progresso") or 0),
+            "etapa": "Falhou",
             "storage_path": storage_path,
             "task_id": getattr(self.request, "id", "") or "",
         }
@@ -253,6 +260,8 @@ def enfileirar_importacao_osab(
         erro="",
         resumo={
             "status": "enfileirado",
+            "progresso": 0,
+            "etapa": "Na fila…",
             "storage_path": storage_path,
             "ano": ano,
             "mes": mes,
@@ -272,6 +281,8 @@ def enfileirar_importacao_osab(
         **(lote.resumo or {}),
         "task_id": async_result.id,
         "status": "enfileirado",
+        "progresso": 0,
+        "etapa": "Na fila…",
     }
     lote.save(update_fields=["resumo"])
     return lote

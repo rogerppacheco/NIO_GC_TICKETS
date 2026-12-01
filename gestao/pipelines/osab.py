@@ -54,14 +54,35 @@ BONUS_M10_VALOR = 150
 BONUS_M10_MESES = 10
 
 
+def _atualizar_progresso_osab(lote, progresso: int, etapa: str, *, force: bool = False) -> None:
+    """Persiste %/etapa no lote para a UI fazer polling."""
+    if lote is None or getattr(lote, "pk", None) is None:
+        return
+    pct = max(0, min(99, int(progresso)))
+    atual = lote.resumo or {}
+    prev = int(atual.get("progresso") or -1)
+    mesma_etapa = atual.get("etapa") == etapa
+    if not force and mesma_etapa and pct <= prev:
+        return
+    if not force and mesma_etapa and pct - prev < 1:
+        return
+    resumo = dict(atual)
+    resumo["status"] = "processando"
+    resumo["progresso"] = pct
+    resumo["etapa"] = (etapa or "")[:160]
+    lote.resumo = resumo
+    lote.save(update_fields=["resumo"])
+
+
 def data_ref_capilaridade() -> datetime:
     agora = timezone.localtime()
     return (agora - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def persistir_vendas_osab(df: pd.DataFrame, indice=None) -> dict:
+def persistir_vendas_osab(df: pd.DataFrame, indice=None, lote=None) -> dict:
     if indice is None:
         indice = indice_parceiros()
+    _atualizar_progresso_osab(lote, 10, "Normalizando planilha…")
     trabalho = normalizar_osab(df)
     col_pedido = resolver_coluna(trabalho, ALIASES_PEDIDO)
     col_dt_ref = resolver_coluna(trabalho, ALIASES_DT_REF)
@@ -159,6 +180,10 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None) -> dict:
     del trabalho
 
     inseridos = atualizados = ignorados = 0
+    total_regs = max(len(registros), 1)
+    _atualizar_progresso_osab(
+        lote, 12, f"Gravando vendas 0/{len(registros)}…", force=True
+    )
     CHUNK = 400
     for i in range(0, len(registros), CHUNK):
         chunk = registros[i : i + CHUNK]
@@ -216,6 +241,13 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None) -> dict:
                 inseridos += 1
         if criar:
             VendaOSAB.objects.bulk_create(criar, batch_size=200)
+        feitos = min(i + CHUNK, len(registros))
+        pct = 12 + int(55 * feitos / total_regs)
+        _atualizar_progresso_osab(
+            lote,
+            pct,
+            f"Gravando vendas {feitos}/{len(registros)}",
+        )
 
     from tickets.services import (
         fechar_tickets_osab_cancelado,
@@ -224,6 +256,7 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None) -> dict:
 
     # Vendas já estão gravadas; falha no sync de tickets não pode parecer
     # "importação zerada" na próxima tentativa.
+    _atualizar_progresso_osab(lote, 68, "Sincronizando tickets OSAB…")
     tickets_resolvidos = tickets_fechados = 0
     aviso_tickets = ""
     try:
@@ -945,13 +978,22 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
     return {"pdvs": gerados, "sem_parceiro": sem_parceiro}
 
 
-def processar_osab(arquivo, nome_arquivo: str, ano: int, mes: int, gerencia: str = "") -> dict:
+def processar_osab(
+    arquivo,
+    nome_arquivo: str,
+    ano: int,
+    mes: int,
+    gerencia: str = "",
+    lote=None,
+) -> dict:
     import gc
 
     from ..excel import ler_planilha
     from tickets.acesso import ids_parceiros_da_gerencia
 
+    _atualizar_progresso_osab(lote, 3, "Lendo planilha…", force=True)
     df = ler_planilha(arquivo, nome_arquivo)
+    _atualizar_progresso_osab(lote, 8, "Preparando datas…")
     for col in ("DATA_ABERTURA", "DATA_FECHAMENTO"):
         if col in df.columns:
             df[col] = converter_data_robusto(df[col])
@@ -959,9 +1001,10 @@ def processar_osab(arquivo, nome_arquivo: str, ano: int, mes: int, gerencia: str
     # se estourarem (timeout/memória), a base já ficou salva e a reimportação
     # corretamente mostra 0 inseridos — por isso o pós-processamento não pode
     # derrubar o lote inteiro como falha.
-    vendas = persistir_vendas_osab(df)
+    vendas = persistir_vendas_osab(df, lote=lote)
     del df
     gc.collect()
+    _atualizar_progresso_osab(lote, 72, "Sincronizando cadastro de PDVs…")
     cadastro = sincronizar_parceiros_osab()
     recorte = None
     gerencia = (gerencia or "").strip()
@@ -969,16 +1012,21 @@ def processar_osab(arquivo, nome_arquivo: str, ano: int, mes: int, gerencia: str
         recorte = ids_parceiros_da_gerencia(gerencia)
     aviso = (vendas.get("aviso_tickets") or "").strip()
     try:
+        _atualizar_progresso_osab(lote, 80, "Calculando capilaridade…")
         cap = persistir_capilaridade(ano, mes, parceiros=recorte)
+        _atualizar_progresso_osab(lote, 90, "Calculando relatórios OSAB…")
         osab = calcular_osab(ano, mes, parceiros=recorte)
     except Exception as exc:
         aviso = f"{aviso}; {exc}".strip("; ").strip() if aviso else str(exc)
         cap = {"linhas": 0, "ativos": 0, "ano": ano, "mes": mes}
         osab = {"pdvs": 0, "sem_parceiro": []}
+    _atualizar_progresso_osab(lote, 99, "Finalizando…", force=True)
     return {
         "vendas": vendas,
         "capilaridade": cap,
         "osab": osab,
         "parceiros": cadastro,
         "aviso": aviso,
+        "progresso": 100,
+        "etapa": "Concluído",
     }
