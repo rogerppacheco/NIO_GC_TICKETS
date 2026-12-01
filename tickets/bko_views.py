@@ -55,6 +55,15 @@ _FILTROS_SITUACAO = {
 }
 
 
+def _parceiros_bko_visiveis(user):
+    """Escopo do ranking BKO: especialista só a própria carteira; demais via parceiros_visiveis."""
+    qs = parceiros_visiveis(user).filter(ativo=True)
+    # Cinto e suspenders: especialista nunca vê carteira alheia, mesmo se o papel misturar.
+    if eh_especialista(user) and not eh_admin(user) and not eh_gerencia(user):
+        qs = qs.filter(especialista=user)
+    return qs
+
+
 def _equipe_bko(user) -> bool:
     return tem_acesso_interno(user) and (
         eh_especialista(user) or eh_admin(user) or eh_gerencia(user)
@@ -155,7 +164,7 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             pdv_id = request.POST.get("parceiro_id")
             incluir = (request.POST.get("incluir") or "").strip() in {"1", "true", "on"}
             visiveis_ids = set(
-                parceiros_visiveis(request.user).values_list("pk", flat=True)
+                _parceiros_bko_visiveis(request.user).values_list("pk", flat=True)
             )
             try:
                 pdv_pk = int(pdv_id)
@@ -188,7 +197,10 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
     if situacao_filtro not in _FILTROS_SITUACAO:
         situacao_filtro = SITUACAO_PARTICIPA
 
-    visiveis = set(parceiros_visiveis(request.user).values_list("pk", flat=True))
+    visiveis = set(_parceiros_bko_visiveis(request.user).values_list("pk", flat=True))
+    so_meus = eh_especialista(request.user) and not eh_admin(request.user) and not eh_gerencia(
+        request.user
+    )
     todas = list(
         competencia.avaliacoes.select_related("parceiro")
         .filter(parceiro_id__in=visiveis)
@@ -227,11 +239,12 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
             "form_abrir": BkoAbrirCompetenciaForm(initial={"anomes": anomes_atual()}),
             "form_import": BkoMatchImportForm(),
             "pesos": PESOS,
-            "medias": medias_carteira(competencia),
+            "medias": medias_carteira(competencia, parceiro_ids=visiveis),
             "label_anomes": label_anomes(competencia.anomes),
             "situacao_filtro": situacao_filtro,
             "contadores": contadores,
             "situacao_labels": SITUACAO_LABELS,
+            "so_meus": so_meus,
         },
     )
 
@@ -245,7 +258,7 @@ def bko_avaliacao_editar(request: HttpRequest, pk: int) -> HttpResponse:
         pk=pk,
     )
     if av.parceiro_id not in set(
-        parceiros_visiveis(request.user).values_list("pk", flat=True)
+        _parceiros_bko_visiveis(request.user).values_list("pk", flat=True)
     ):
         raise Http404("Página não encontrada.")
     if av.competencia.status == BkoCompetencia.Status.FECHADA:

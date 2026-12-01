@@ -4650,6 +4650,50 @@ class ProjetoBkoTests(TestCase):
             ).exists()
         )
 
+    def test_especialista_so_ve_propria_carteira(self):
+        User = get_user_model()
+        outro_spec = User.objects.create_user(
+            "spec_bko_outro", "spec.outro@x.com", "x", is_staff=True, first_name="Outro"
+        )
+        PerfilStaff.objects.create(user=outro_spec, papel=PerfilStaff.Papel.ESPECIALISTA)
+        pdv_outro = Parceiro.objects.create(
+            codigo_pdv="BKO_OUTRO",
+            nome="PDV De Outro Spec",
+            especialista=outro_spec,
+            bko_ativo=True,
+        )
+        BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=self.pdv,
+            aderencia_pct=90,
+            faixa=BkoAvaliacaoParceiro.Faixa.EXCELENTE,
+            completo=True,
+        )
+        BkoAvaliacaoParceiro.objects.create(
+            competencia=self.competencia,
+            parceiro=pdv_outro,
+            aderencia_pct=95,
+            faixa=BkoAvaliacaoParceiro.Faixa.EXCELENTE,
+            completo=True,
+        )
+
+        self.client.force_login(self.spec)
+        r = self.client.get(
+            reverse("bko_portal") + "?anomes=202611&situacao=todos"
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, self.pdv.nome)
+        self.assertContains(r, "sua carteira")
+        self.assertNotContains(r, pdv_outro.nome)
+
+        self.client.force_login(outro_spec)
+        r2 = self.client.get(
+            reverse("bko_portal") + "?anomes=202611&situacao=todos"
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertContains(r2, pdv_outro.nome)
+        self.assertNotContains(r2, self.pdv.nome)
+
     def test_ranking_filtro_entrar_lista_elegivel(self):
         from tickets.bko_service import aplicar_pontos, sincronizar_avaliacoes
 

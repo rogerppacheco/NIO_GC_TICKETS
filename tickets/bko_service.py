@@ -669,9 +669,15 @@ def reabrir_competencia(competencia: BkoCompetencia) -> BkoCompetencia:
     return competencia
 
 
-def medias_carteira(competencia: BkoCompetencia) -> dict[str, float | None]:
-    """Médias só dos participantes oficiais (bko_ativo), não dilui com candidatos."""
+def medias_carteira(
+    competencia: BkoCompetencia,
+    *,
+    parceiro_ids: set[int] | list[int] | None = None,
+) -> dict[str, float | None]:
+    """Médias dos participantes oficiais (bko_ativo), opcionalmente no escopo visível."""
     qs = competencia.avaliacoes.filter(parceiro__bko_ativo=True)
+    if parceiro_ids is not None:
+        qs = qs.filter(parceiro_id__in=parceiro_ids)
 
     def _avg(field: str) -> float | None:
         v = qs.aggregate(a=Avg(field))["a"]

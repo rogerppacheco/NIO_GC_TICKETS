@@ -96,12 +96,12 @@
 </div>
 
 {% if medias.aderencia != None %}
-<p class="help">Média da carteira (participantes): aderência {{ medias.aderencia }}% · SPD {{ medias.spd|default:"—" }} · FPD {{ medias.fpd|default:"—" }}</p>
+<p class="help">Média da carteira{% if so_meus %} (seus participantes){% else %} (participantes no escopo){% endif %}: aderência {{ medias.aderencia }}% · SPD {{ medias.spd|default:"—" }} · FPD {{ medias.fpd|default:"—" }}</p>
 {% endif %}
 
 <div class="panel">
   <div class="panel-h" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between">
-    <h2 style="margin:0">Ranking PDVs BKO</h2>
+    <h2 style="margin:0">Ranking PDVs BKO{% if so_meus %} · sua carteira{% endif %}</h2>
     <div style="display:flex;flex-wrap:wrap;gap:0.4rem">
       <a class="btn {% if situacao_filtro == 'participa' %}btn-primary{% else %}btn-secondary{% endif %}"
          href="?anomes={{ competencia.anomes }}&situacao=participa">
@@ -123,6 +123,7 @@
   </div>
   <div class="panel-b" style="padding:0;overflow-x:auto">
     <p class="help" style="margin:0.75rem 0.75rem 0">
+      {% if so_meus %}Especialista vê apenas os PDVs da própria carteira. {% endif %}
       Lista oficial = flag “Participa do Projeto BKO”. Entrar = Excelente/Adequado sem flag.
       Sair = Crítico/Grave com flag. Incluir/remover não é automático.
     </p>
