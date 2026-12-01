@@ -58,6 +58,11 @@
 <div class="panel" style="margin-bottom:1rem">
   <div class="panel-h"><h2>Canal Local · {{ label_anomes }}</h2></div>
   <div class="panel-b">
+    <p class="help" style="margin-top:0">
+      SPD, FPD e Aproveitamento são calculados automaticamente das bases FPD/OSAB
+      (e atualizam de novo a cada importação ou em <strong>Sincronizar fontes</strong>).
+      Match Serasa e Churn M3 Vol continuam manuais.
+    </p>
     <form method="post" class="form-grid">
       {% csrf_token %}
       <input type="hidden" name="action" value="salvar_canal">

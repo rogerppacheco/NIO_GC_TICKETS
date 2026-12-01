@@ -190,6 +190,47 @@ def _fpd_mais_recente(parceiro_id: int, indicador: str) -> float | None:
     return float(row.percentual) if row else None
 
 
+def _ids_relatorio_fpd_latest(indicador: str):
+    from django.db.models import Max
+
+    return (
+        RelatorioFPD.objects.filter(
+            indicador=indicador,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            parceiro_id__isnull=False,
+        )
+        .values("parceiro_id")
+        .annotate(uid=Max("id"))
+        .values_list("uid", flat=True)
+    )
+
+
+def _canal_indicador_fpd(indicador: str) -> float | None:
+    """% consolidado do Canal Local: abertas / faturas dos relatórios mais recentes."""
+    ids = list(_ids_relatorio_fpd_latest(indicador))
+    if not ids:
+        return None
+    total = abertas = 0
+    for row in RelatorioFPD.objects.filter(id__in=ids).only(
+        "total_faturas", "total_abertas"
+    ):
+        total += int(row.total_faturas or 0)
+        abertas += int(row.total_abertas or 0)
+    if total <= 0:
+        return None
+    return round(abertas / total * 100.0, 2)
+
+
+def _vl_gross_osab(hist: HistoricoOSAB) -> tuple[float, float]:
+    vl = float(hist.realizado_vl or 0)
+    gross = float(hist.realizado_gross or 0)
+    if vl <= 0:
+        detalhes = hist.detalhes or {}
+        vl = float(detalhes.get("total_vl") or 0)
+        gross = float(detalhes.get("total_gross") or gross)
+    return vl, gross
+
+
 def _aproveitamento_osab(parceiro_id: int) -> float | None:
     hist = (
         HistoricoOSAB.objects.filter(parceiro_id=parceiro_id)
@@ -198,15 +239,83 @@ def _aproveitamento_osab(parceiro_id: int) -> float | None:
     )
     if not hist:
         return None
-    vl = float(hist.realizado_vl or 0)
-    gross = float(hist.realizado_gross or 0)
-    if vl <= 0:
-        detalhes = hist.detalhes or {}
-        vl = float(detalhes.get("total_vl") or 0)
-        gross = float(detalhes.get("total_gross") or gross)
+    vl, gross = _vl_gross_osab(hist)
     if vl <= 0:
         return None
     return round(gross / vl * 100.0, 2)
+
+
+def _canal_aproveitamento_osab() -> float | None:
+    """Aproveitamento Canal Local = soma gross / soma VL dos últimos OSAB por PDV."""
+    from django.db.models import Max
+
+    ids = list(
+        HistoricoOSAB.objects.filter(parceiro_id__isnull=False)
+        .values("parceiro_id")
+        .annotate(uid=Max("id"))
+        .values_list("uid", flat=True)
+    )
+    if not ids:
+        return None
+    total_vl = total_gross = 0.0
+    for hist in HistoricoOSAB.objects.filter(id__in=ids).only(
+        "realizado_vl", "realizado_gross", "detalhes"
+    ):
+        vl, gross = _vl_gross_osab(hist)
+        if vl <= 0:
+            continue
+        total_vl += vl
+        total_gross += gross
+    if total_vl <= 0:
+        return None
+    return round(total_gross / total_vl * 100.0, 2)
+
+
+def atualizar_canal_local_auto(competencia: BkoCompetencia) -> dict[str, float | None]:
+    """
+    Preenche Canal Local · SPD / FPD / Aproveitamento a partir das bases.
+    Match e Churn continuam manuais. Não altera competência fechada.
+    """
+    if competencia.status == BkoCompetencia.Status.FECHADA:
+        return {
+            "canal_spd": competencia.canal_spd,
+            "canal_fpd": competencia.canal_fpd,
+            "canal_aproveitamento": competencia.canal_aproveitamento,
+            "atualizado": False,
+        }
+
+    spd = _canal_indicador_fpd(RelatorioFPD.Indicador.SPD)
+    fpd = _canal_indicador_fpd(RelatorioFPD.Indicador.FPD)
+    apr = _canal_aproveitamento_osab()
+
+    campos: list[str] = []
+    if spd is not None and competencia.canal_spd != spd:
+        competencia.canal_spd = spd
+        campos.append("canal_spd")
+    if fpd is not None and competencia.canal_fpd != fpd:
+        competencia.canal_fpd = fpd
+        campos.append("canal_fpd")
+    if apr is not None and competencia.canal_aproveitamento != apr:
+        competencia.canal_aproveitamento = apr
+        campos.append("canal_aproveitamento")
+
+    if campos:
+        campos.append("atualizado_em")
+        competencia.save(update_fields=campos)
+        logger.info(
+            "BKO canal local atualizado anomes=%s spd=%s fpd=%s apr=%s",
+            competencia.anomes,
+            competencia.canal_spd,
+            competencia.canal_fpd,
+            competencia.canal_aproveitamento,
+        )
+
+    return {
+        "canal_spd": competencia.canal_spd,
+        "canal_fpd": competencia.canal_fpd,
+        "canal_aproveitamento": competencia.canal_aproveitamento,
+        "atualizado": bool(campos),
+    }
 
 
 def _churn_m3_vol(parceiro_id: int, anomes_competencia: int) -> float | None:
@@ -240,10 +349,21 @@ def sincronizar_avaliacoes(
     competencia: BkoCompetencia,
     *,
     forcar_auto: bool = True,
-) -> dict[str, int]:
-    """Cria/atualiza avaliações dos PDVs BKO ativos a partir das fontes."""
+) -> dict[str, Any]:
+    """Atualiza Canal Local (SPD/FPD/Aproveitamento) e avaliações dos PDVs BKO."""
     if competencia.status == BkoCompetencia.Status.FECHADA:
-        return {"criados": 0, "atualizados": 0, "ignorados_fechada": 1}
+        return {
+            "criados": 0,
+            "atualizados": 0,
+            "ignorados_fechada": 1,
+            "canal": atualizar_canal_local_auto(competencia),
+        }
+
+    canal = atualizar_canal_local_auto(competencia)
+    # Recarrega valores salvos para o cálculo de pontos abaixo.
+    competencia.refresh_from_db(
+        fields=["canal_spd", "canal_fpd", "canal_aproveitamento", "atualizado_em"]
+    )
 
     parceiros = list(Parceiro.objects.filter(ativo=True, bko_ativo=True))
     criados = atualizados = 0
@@ -284,7 +404,26 @@ def sincronizar_avaliacoes(
             # ainda recalcula pontos se canal mudou
             atualizados += 1
 
-    return {"criados": criados, "atualizados": atualizados, "ignorados_fechada": 0}
+    return {
+        "criados": criados,
+        "atualizados": atualizados,
+        "ignorados_fechada": 0,
+        "canal": canal,
+    }
+
+
+def sincronizar_bko_apos_import(*, anomes: int | None = None) -> dict[str, Any]:
+    """Chamado após import FPD/OSAB para refrescar Canal Local + scorecards."""
+    competencia = garantir_competencia(anomes or anomes_atual())
+    if competencia.status == BkoCompetencia.Status.FECHADA:
+        logger.info(
+            "BKO sync pós-import ignorado: competência %s fechada", competencia.anomes
+        )
+        return {"ok": False, "motivo": "fechada", "anomes": competencia.anomes}
+    resultado = sincronizar_avaliacoes(competencia, forcar_auto=True)
+    resultado["ok"] = True
+    resultado["anomes"] = competencia.anomes
+    return resultado
 
 
 def recalcular_todas(competencia: BkoCompetencia) -> int:

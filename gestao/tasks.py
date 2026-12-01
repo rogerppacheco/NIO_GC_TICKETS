@@ -78,6 +78,13 @@ def importar_osab_task(
             vendas.get("inseridos"),
             vendas.get("atualizados"),
         )
+        try:
+            from tickets.bko_service import sincronizar_bko_apos_import
+
+            bko = sincronizar_bko_apos_import()
+            logger.info("importar_osab_task BKO sync=%s", bko)
+        except Exception:
+            logger.exception("importar_osab_task: falha ao sincronizar BKO")
         return {"ok": True, "lote_id": lote_id, "vendas": vendas}
     except Exception as exc:
         logger.exception("importar_osab_task falhou lote=%s", lote_id)
@@ -158,6 +165,13 @@ def importar_fpd_task(
             resumo.get("linhas_janela"),
             resumo.get("linhas_arquivo"),
         )
+        try:
+            from tickets.bko_service import sincronizar_bko_apos_import
+
+            bko = sincronizar_bko_apos_import()
+            logger.info("importar_fpd_task BKO sync=%s", bko)
+        except Exception:
+            logger.exception("importar_fpd_task: falha ao sincronizar BKO")
         return {"ok": True, "lote_id": lote_id, "resumo": resumo}
     except Exception as exc:
         logger.exception("importar_fpd_task falhou lote=%s", lote_id)

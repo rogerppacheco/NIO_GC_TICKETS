@@ -4361,6 +4361,64 @@ class ProjetoBkoTests(TestCase):
         self.assertEqual(av.aproveitamento_pct, 75.0)
         self.assertEqual(av.origem_spd, BkoAvaliacaoParceiro.Origem.AUTO)
 
+    def test_sync_preenche_canal_local_spd_fpd_aproveitamento(self):
+        from gestao.models import HistoricoOSAB, LoteImportacao, RelatorioFPD
+        from tickets.bko_service import sincronizar_avaliacoes
+
+        self.competencia.canal_spd = None
+        self.competencia.canal_fpd = None
+        self.competencia.canal_aproveitamento = None
+        self.competencia.save(
+            update_fields=["canal_spd", "canal_fpd", "canal_aproveitamento"]
+        )
+        outro = Parceiro.objects.create(
+            codigo_pdv="BKO2", nome="PDV BKO 2", especialista=self.spec, bko_ativo=True
+        )
+        lote = LoteImportacao.objects.create(tipo=LoteImportacao.Tipo.FPD, arquivo_nome="c.xlsx")
+        RelatorioFPD.objects.create(
+            lote=lote,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            indicador=RelatorioFPD.Indicador.SPD,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            percentual=10,
+            total_faturas=100,
+            total_abertas=10,
+        )
+        RelatorioFPD.objects.create(
+            lote=lote,
+            parceiro=outro,
+            pdv_nome=outro.nome,
+            indicador=RelatorioFPD.Indicador.SPD,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            percentual=20,
+            total_faturas=100,
+            total_abertas=20,
+        )
+        RelatorioFPD.objects.create(
+            lote=lote,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            indicador=RelatorioFPD.Indicador.FPD,
+            segmento=RelatorioFPD.Segmento.TODOS,
+            percentual=5,
+            total_faturas=200,
+            total_abertas=10,
+        )
+        HistoricoOSAB.objects.create(
+            parceiro=self.pdv, descricao_pdv=self.pdv.nome, realizado_vl=100, realizado_gross=80
+        )
+        HistoricoOSAB.objects.create(
+            parceiro=outro, descricao_pdv=outro.nome, realizado_vl=100, realizado_gross=60
+        )
+        out = sincronizar_avaliacoes(self.competencia)
+        self.competencia.refresh_from_db()
+        # SPD canal = (10+20)/(100+100) = 15%; FPD = 10/200 = 5%; Aprov = 140/200 = 70%
+        self.assertEqual(self.competencia.canal_spd, 15.0)
+        self.assertEqual(self.competencia.canal_fpd, 5.0)
+        self.assertEqual(self.competencia.canal_aproveitamento, 70.0)
+        self.assertTrue(out["canal"]["atualizado"])
+
     def test_match_manual_e_portal_equipe(self):
         from tickets.bko_service import aplicar_pontos, sincronizar_avaliacoes
 

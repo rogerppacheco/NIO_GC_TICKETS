@@ -107,10 +107,18 @@ def bko_equipe(request: HttpRequest) -> HttpResponse:
                 messages.error(request, "Revise os valores do Canal Local.")
         elif action == "sincronizar":
             sync = sincronizar_avaliacoes(competencia, forcar_auto=False)
-            messages.success(
-                request,
-                f"Sincronizado: {sync['criados']} novos, {sync['atualizados']} atualizados.",
-            )
+            canal = sync.get("canal") or {}
+            partes = [
+                f"{sync['criados']} novos",
+                f"{sync['atualizados']} atualizados",
+            ]
+            if canal.get("canal_spd") is not None:
+                partes.append(f"SPD Canal {canal['canal_spd']:.2f}%")
+            if canal.get("canal_fpd") is not None:
+                partes.append(f"FPD Canal {canal['canal_fpd']:.2f}%")
+            if canal.get("canal_aproveitamento") is not None:
+                partes.append(f"Aprov. Canal {canal['canal_aproveitamento']:.2f}%")
+            messages.success(request, "Sincronizado: " + ", ".join(partes) + ".")
         elif action == "fechar":
             fechar_competencia(competencia, request.user)
             messages.success(request, "Competência fechada.")
