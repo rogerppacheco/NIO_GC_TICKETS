@@ -1861,6 +1861,15 @@ def importar_comissionamento_view(request: HttpRequest) -> HttpResponse:
 
 
 @login_required
+def _voltar_comissionamento(request: HttpRequest) -> HttpResponse:
+    """Mantém escopo e o lote exibido/enviado para permitir reenvio de ciclos anteriores."""
+    extra = ""
+    lote = (request.POST.get("lote") or request.GET.get("lote") or "").strip()
+    if lote.isdigit():
+        extra = f"lote={lote}"
+    return _voltar(request, "gestao_comissionamento", extra)
+
+
 def comissionamento_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action") or ""
@@ -1877,11 +1886,27 @@ def comissionamento_view(request: HttpRequest) -> HttpResponse:
                 messages.success(request, msg_retorno)
             else:
                 messages.error(request, msg_retorno)
-            return _voltar(request, "gestao_comissionamento")
+            return _voltar_comissionamento(request)
         if action == "enviar_pdv" and _pode_enviar(request):
-            parceiro = get_object_or_404(_parceiros(request), pk=request.POST.get("parceiro"))
-            _flash_resumo(request, "Comissionamento", enviar_comissionamento_pdv(parceiro, request.user))
-            return _voltar(request, "gestao_comissionamento")
+            visiveis = _parceiros(request)
+            parceiro = get_object_or_404(visiveis, pk=request.POST.get("parceiro"))
+            relatorio = None
+            rel_id = (request.POST.get("relatorio_id") or "").strip()
+            if rel_id.isdigit():
+                relatorio = get_object_or_404(
+                    RelatorioComissionamento.objects.select_related(
+                        "parceiro__especialista", "lote"
+                    ).filter(parceiro__in=visiveis, parceiro=parceiro),
+                    pk=int(rel_id),
+                )
+            _flash_resumo(
+                request,
+                "Comissionamento",
+                enviar_comissionamento_pdv(
+                    parceiro, request.user, relatorio=relatorio
+                ),
+            )
+            return _voltar_comissionamento(request)
         if action in {"enviar_lote", "enviar_lote_whatsapp"} and _pode_enviar(request):
             lote_id = request.POST.get("lote")
             if not lote_id:
@@ -1894,7 +1919,7 @@ def comissionamento_view(request: HttpRequest) -> HttpResponse:
                         int(lote_id), request.user, parceiros=_parceiros(request)
                     ),
                 )
-            return _voltar(request, "gestao_comissionamento")
+            return _voltar_comissionamento(request)
         if action == "enviar_lote_email":
             lote_id = request.POST.get("lote")
             if not lote_id:
@@ -1907,7 +1932,7 @@ def comissionamento_view(request: HttpRequest) -> HttpResponse:
                         int(lote_id), request.user, parceiros=_parceiros(request)
                     ),
                 )
-            return _voltar(request, "gestao_comissionamento")
+            return _voltar_comissionamento(request)
         if _pode_importar(request) and request.FILES:
             return importar_comissionamento_view(request)
     return _render_comissionamento(

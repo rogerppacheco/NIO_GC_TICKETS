@@ -3980,6 +3980,78 @@ class ComissionamentoTests(TestCase):
         with self.assertRaises(ValueError):
             processar_comissionamento(self._ciclo_xlsx(), "ciclo.xlsx", lote)
 
+    def test_enviar_pdv_usa_relatorio_do_lote_exibido_nao_o_mais_recente(self):
+        """Reenvio de ciclo anterior: WhatsApp do card deve usar o relatório exibido, não o NOV mais novo."""
+        from unittest.mock import patch
+        from django.contrib.auth import get_user_model
+        from django.core.files.base import ContentFile
+        from gestao.models import LoteImportacao, RelatorioComissionamento
+        from tickets.models import ContatoParceiro, PerfilStaff
+
+        User = get_user_model()
+        user = User.objects.create_superuser("admin_ciclo", "admin_ciclo@teste.com", "senha123")
+        PerfilStaff.objects.create(user=user, papel=PerfilStaff.Papel.GESTOR)
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Empresario",
+            telefone="5511999990000",
+            cargo=ContatoParceiro.Cargo.EMPRESARIO,
+            ativo=True,
+        )
+        self.client.force_login(user)
+
+        lote_out = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="202610_1Q_OUT.xlsx",
+            ok=True,
+        )
+        lote_nov = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="202611_1Q_NOV.xlsx",
+            ok=True,
+        )
+        rel_out = RelatorioComissionamento.objects.create(
+            lote=lote_out,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            mensagem="*Comissionamento*\nREFERÊNCIA: COMISSAO 1QOUT26\nVALOR: R$ 10,00",
+            qtd_pedido=1,
+            qtd_linha=1,
+        )
+        rel_out.arquivo.save("out.xlsx", ContentFile(b"out"), save=True)
+        rel_nov = RelatorioComissionamento.objects.create(
+            lote=lote_nov,
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            mensagem="*Comissionamento*\nREFERÊNCIA: COMISSAO 1QNOV26\nVALOR: R$ 99,00",
+            qtd_pedido=1,
+            qtd_linha=1,
+        )
+        rel_nov.arquivo.save("nov.xlsx", ContentFile(b"nov"), save=True)
+
+        with patch("gestao.views.syncwa_configurado", return_value=True), patch(
+            "gestao.messaging.envio._enviar_com_anexo"
+        ) as mock_envio:
+            from gestao.messaging.envio import ResumoEnvio
+
+            mock_envio.return_value = ResumoEnvio(enviados=1)
+            resp = self.client.post(
+                f"/gestao/comissionamento/?escopo=todos&lote={lote_out.id}",
+                {
+                    "action": "enviar_pdv",
+                    "parceiro": self.pdv.id,
+                    "relatorio_id": rel_out.id,
+                    "lote": lote_out.id,
+                    "escopo": "todos",
+                },
+            )
+            self.assertEqual(resp.status_code, 302)
+            self.assertIn(f"lote={lote_out.id}", resp.url)
+            mock_envio.assert_called_once()
+            mensagem = mock_envio.call_args.kwargs["mensagem"]
+            self.assertIn("REFERÊNCIA: COMISSAO 1QOUT26", mensagem)
+            self.assertNotIn("REFERÊNCIA: COMISSAO 1QNOV26", mensagem)
+
 
 class TarefasTests(TestCase):
     def setUp(self):

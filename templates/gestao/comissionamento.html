@@ -123,6 +123,7 @@
           {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
           <input type="hidden" name="action" value="enviar_email_especialista">
           <input type="hidden" name="relatorio_id" value="{{ r.id }}">
+          {% if lote_ativo %}<input type="hidden" name="lote" value="{{ lote_ativo }}">{% endif %}
           <button class="btn btn-secondary" type="submit" title="Enviar planilha e texto por e-mail para o especialista{% if r.parceiro.especialista and r.parceiro.especialista.email %} ({{ r.parceiro.especialista.email }}){% endif %}">
             ✉️ Enviar para Especialista
           </button>
@@ -135,6 +136,8 @@
           {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
           <input type="hidden" name="action" value="enviar_pdv">
           <input type="hidden" name="parceiro" value="{{ r.parceiro_id }}">
+          <input type="hidden" name="relatorio_id" value="{{ r.id }}">
+          {% if lote_ativo %}<input type="hidden" name="lote" value="{{ lote_ativo }}">{% endif %}
           {% if r.parceiro.especialista and r.parceiro.especialista.username|lower != "admin" %}
           <button class="btn btn-secondary" type="submit" title="Enviar para o WhatsApp do especialista {{ r.parceiro.especialista.get_full_name|default:r.parceiro.especialista.username }}">
             📱 WhatsApp (Especialista)
