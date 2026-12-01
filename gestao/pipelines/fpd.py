@@ -27,6 +27,32 @@ _COL_IND = "_ind"
 _COL_SEG = "_seg"
 
 
+def _atualizar_progresso_fpd(
+    lote: LoteImportacao | None,
+    progresso: int,
+    etapa: str,
+    *,
+    force: bool = False,
+) -> None:
+    """Persiste %/etapa no lote para a UI fazer polling (evita writes redundantes)."""
+    if lote is None or lote.pk is None:
+        return
+    pct = max(0, min(99, int(progresso)))
+    atual = lote.resumo or {}
+    prev = int(atual.get("progresso") or -1)
+    mesma_etapa = atual.get("etapa") == etapa
+    if not force and mesma_etapa and pct <= prev:
+        return
+    if not force and mesma_etapa and pct - prev < 1:
+        return
+    resumo = dict(atual)
+    resumo["status"] = "processando"
+    resumo["progresso"] = pct
+    resumo["etapa"] = (etapa or "")[:160]
+    lote.resumo = resumo
+    lote.save(update_fields=["resumo"])
+
+
 def _status_aberta(valor) -> bool:
     txt = str(valor or "").strip().lower()
     if not txt:
@@ -274,7 +300,9 @@ def _criar_relatorio(
 
 
 def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
+    _atualizar_progresso_fpd(lote, 3, "Lendo planilha…", force=True)
     df = normalizar_fpd(ler_planilha(arquivo, nome_arquivo))
+    _atualizar_progresso_fpd(lote, 8, "Normalizando colunas…")
     col_pdv = resolver_coluna(df, ["APELIDO", "nm_pdv_rel", "NM_PDV_REL", "REDE", "DESC_APELIDO"])
     col_ref = resolver_coluna(df, ["REF_VENCTO", "MES_VENC", "MES_VENCIMENTO"])
     col_sit = resolver_coluna(df, ["SITUACAO_FATURA_MENSAL", "DS_SIT_FATURA", "DS_STATUS_FATURA"])
@@ -312,6 +340,7 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
     else:
         df[_COL_SEG] = None
 
+    _atualizar_progresso_fpd(lote, 12, "Filtrando janela de 3 meses…")
     linhas_arquivo = int(len(df))
     meses_validos = _meses_janela()
     periodos = df[col_ref].apply(_parse_periodo)
@@ -327,6 +356,8 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
             "linhas_janela": 0,
             "meses_janela": meses_labels,
             "sem_parceiro": [],
+            "progresso": 100,
+            "etapa": "Concluído",
             "aviso": (
                 f"Nenhuma linha na janela de 3 meses ({', '.join(meses_labels)}). "
                 f"Arquivo tinha {linhas_arquivo} linha(s) após normalizar indicador."
@@ -340,7 +371,8 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
     sem_parceiro = []
 
     apelidos = [a for a in df[col_pdv].dropna().unique()]
-    for apelido in apelidos:
+    total_apelidos = max(len(apelidos), 1)
+    for idx, apelido in enumerate(apelidos, start=1):
         parceiro_id = resolver_parceiro_id(str(apelido), indice)
         if not parceiro_id:
             sem_parceiro.append(str(apelido))
@@ -385,12 +417,22 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
                 criou = True
         if criou:
             gerados_pdvs += 1
+        # 15% → 80% enquanto processa PDVs
+        pct = 15 + int(65 * idx / total_apelidos)
+        _atualizar_progresso_fpd(
+            lote,
+            pct,
+            f"PDVs {idx}/{total_apelidos} · {gerados_pdvs} gerados",
+        )
 
     gerados_cidades = 0
     if col_cidade and col_rede:
         RelatorioFPDCidade.objects.filter(lote=lote).delete()
         df_cid_group = df.dropna(subset=[col_cidade, col_rede]).groupby([col_cidade, col_rede])
-        for (cidade_nome, rede_nome), df_cid in df_cid_group:
+        grupos = list(df_cid_group)
+        total_grupos = max(len(grupos), 1)
+        _atualizar_progresso_fpd(lote, 82, f"Cidades 0/{total_grupos}…")
+        for g_idx, ((cidade_nome, rede_nome), df_cid) in enumerate(grupos, start=1):
             nome_limpo = str(cidade_nome).strip()
             if not nome_limpo:
                 continue
@@ -426,6 +468,13 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
                     criou = True
             if criou:
                 gerados_cidades += 1
+            if g_idx == total_grupos or g_idx % 25 == 0:
+                pct = 82 + int(16 * g_idx / total_grupos)
+                _atualizar_progresso_fpd(
+                    lote,
+                    pct,
+                    f"Cidades {g_idx}/{total_grupos}",
+                )
 
     aviso = ""
     fora_janela = linhas_arquivo - linhas_janela
@@ -439,6 +488,7 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
             f"{aviso} {len(sem_parceiro)} PDV(s) sem cadastro no NIO."
         ).strip()
 
+    _atualizar_progresso_fpd(lote, 99, "Finalizando…", force=True)
     return {
         "pdvs": gerados_pdvs,
         "relatorios": gerados,
@@ -449,6 +499,8 @@ def processar_fpd(arquivo, nome_arquivo: str, lote: LoteImportacao) -> dict:
         "sem_parceiro": sem_parceiro[:40],
         "sem_parceiro_total": len(sem_parceiro),
         "aviso": aviso,
+        "progresso": 100,
+        "etapa": "Concluído",
     }
 
 

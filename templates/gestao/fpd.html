@@ -6,7 +6,7 @@
 <div class="fpd-workspace">
   <div class="fpd-toolbar">
     {% if form %}
-    <form method="post" enctype="multipart/form-data" class="fpd-import">
+    <form method="post" enctype="multipart/form-data" class="fpd-import" id="fpd-import-form">
       {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
       <input type="hidden" name="indicador" value="{{ indicador }}">
       <input type="hidden" name="segmento" value="{{ segmento }}">
@@ -17,19 +17,38 @@
         {{ form.arquivo }}
         {{ form.arquivo.errors }}
       </label>
-      <button class="btn btn-primary" type="submit">Importar FPD</button>
-      <button class="btn btn-secondary" type="submit" name="action" value="reprocessar_cidades" formnovalidate>Reprocessar Cidades</button>
+      {% with pct=lote_pendente_fpd.resumo.progresso|default:0 %}
+      <button
+        class="btn btn-primary fpd-import-btn{% if lote_pendente_fpd %} is-busy{% endif %}"
+        type="submit"
+        id="fpd-import-btn"
+        {% if lote_pendente_fpd %}disabled{% endif %}
+        data-status-url="{% url 'gestao_fpd_status' %}"
+        data-pending="{% if lote_pendente_fpd %}1{% else %}0{% endif %}"
+        aria-live="polite"
+      >
+        <span class="fpd-import-btn__fill" id="fpd-import-fill" style="width:{% if lote_pendente_fpd %}{{ pct }}{% else %}0{% endif %}%"></span>
+        <span class="fpd-import-btn__label" id="fpd-import-label">
+          {% if lote_pendente_fpd %}
+            {{ pct }}%{% if lote_pendente_fpd.resumo.etapa %} · {{ lote_pendente_fpd.resumo.etapa }}{% endif %}
+          {% else %}
+            Importar FPD
+          {% endif %}
+        </span>
+      </button>
+      {% endwith %}
+      <button class="btn btn-secondary" type="submit" name="action" value="reprocessar_cidades" formnovalidate id="fpd-reprocess-btn"{% if lote_pendente_fpd %} disabled{% endif %}>Reprocessar Cidades</button>
     </form>
     {% if lote_pendente_fpd %}
-    <p class="help" style="margin:0.4rem 0 0;color:var(--warn,#b45309)">
-      Importação em andamento: <strong>{{ lote_pendente_fpd.arquivo_nome }}</strong>
-      ({{ lote_pendente_fpd.resumo.status|default:"enfileirado" }}) · {{ lote_pendente_fpd.criado_em|date:"d/m/Y H:i" }}.
-      Usa só os últimos 3 meses de vencimento.
+    <p class="help fpd-import-status" id="fpd-import-status" style="color:var(--warn,#b45309)">
+      Importando <strong>{{ lote_pendente_fpd.arquivo_nome }}</strong> · janela = últimos 3 meses.
     </p>
     {% elif ultimo_lote_fpd and ultimo_lote_fpd.ok and ultimo_lote_fpd.resumo.aviso %}
-    <p class="help" style="margin:0.4rem 0 0">Último import: {{ ultimo_lote_fpd.resumo.aviso }}</p>
+    <p class="help fpd-import-status" id="fpd-import-status">Último import: {{ ultimo_lote_fpd.resumo.aviso }}</p>
     {% elif ultimo_lote_fpd and not ultimo_lote_fpd.ok and ultimo_lote_fpd.erro %}
-    <p class="help" style="margin:0.4rem 0 0;color:#b91c1c">Falha no FPD: {{ ultimo_lote_fpd.erro|truncatechars:200 }}</p>
+    <p class="help fpd-import-status" id="fpd-import-status" style="color:#b91c1c">Falha no FPD: {{ ultimo_lote_fpd.erro|truncatechars:200 }}</p>
+    {% else %}
+    <p class="help fpd-import-status" id="fpd-import-status" hidden></p>
     {% endif %}
     {% endif %}
 
@@ -284,6 +303,82 @@ document.addEventListener("DOMContentLoaded", function() {
     modal.style.display = 'none';
     currentForm.submit();
   });
+
+  const importBtn = document.getElementById('fpd-import-btn');
+  const importFill = document.getElementById('fpd-import-fill');
+  const importLabel = document.getElementById('fpd-import-label');
+  const importStatus = document.getElementById('fpd-import-status');
+  const importForm = document.getElementById('fpd-import-form');
+  const reprocessBtn = document.getElementById('fpd-reprocess-btn');
+  let pollTimer = null;
+  let seenPending = false;
+
+  function setBusy(busy, pct, label, detail, tone) {
+    if (!importBtn) return;
+    importBtn.classList.toggle('is-busy', !!busy);
+    importBtn.disabled = !!busy;
+    if (reprocessBtn) reprocessBtn.disabled = !!busy;
+    if (importFill) importFill.style.width = Math.max(0, Math.min(100, pct || 0)) + '%';
+    if (importLabel) importLabel.textContent = label || (busy ? 'Importando…' : 'Importar FPD');
+    if (importStatus) {
+      if (detail) {
+        importStatus.hidden = false;
+        importStatus.textContent = detail;
+        importStatus.style.color = tone || '';
+      } else if (!busy) {
+        /* mantém aviso do servidor se houver */
+      }
+    }
+  }
+
+  async function pollStatus() {
+    if (!importBtn) return;
+    const url = importBtn.dataset.statusUrl;
+    if (!url) return;
+    try {
+      const res = await fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.pending) {
+        seenPending = true;
+        const pct = data.progresso || 0;
+        const etapa = data.etapa || 'Processando…';
+        setBusy(true, pct, pct + '% · ' + etapa, 'Importando ' + (data.arquivo || 'FPD') + ' · ' + etapa, 'var(--warn,#b45309)');
+        return;
+      }
+      if (seenPending || importBtn.dataset.pending === '1') {
+        if (data.status === 'ok') {
+          setBusy(true, 100, '100% · Concluído', data.aviso || ('Concluído: ' + (data.pdvs || 0) + ' PDV(s).'), '');
+          window.setTimeout(function() { window.location.reload(); }, 700);
+          return;
+        }
+        if (data.status === 'erro') {
+          setBusy(false, 0, 'Importar FPD', data.erro || 'Falha no import FPD.', '#b91c1c');
+          importBtn.dataset.pending = '0';
+          return;
+        }
+      }
+    } catch (e) { /* ignora falha transitória de rede */ }
+  }
+
+  if (importForm && importBtn) {
+    importForm.addEventListener('submit', function(ev) {
+      const submitter = ev.submitter;
+      if (submitter && submitter.getAttribute('name') === 'action') return;
+      const fileInput = importForm.querySelector('input[type="file"]');
+      if (fileInput && !fileInput.files.length) return;
+      setBusy(true, 2, 'Enviando arquivo…', 'Enviando planilha para a fila…', 'var(--warn,#b45309)');
+    });
+  }
+
+  if (importBtn && importBtn.dataset.pending === '1') {
+    seenPending = true;
+    pollStatus();
+    pollTimer = window.setInterval(pollStatus, 1500);
+  } else if (importBtn) {
+    /* Se outra aba enfileirou, ainda detecta em andamento */
+    pollTimer = window.setInterval(pollStatus, 4000);
+  }
 });
 </script>
 {% endblock %}

@@ -120,6 +120,8 @@ def importar_fpd_task(
 
     resumo_base = dict(lote.resumo or {})
     resumo_base["status"] = "processando"
+    resumo_base["progresso"] = 1
+    resumo_base["etapa"] = "Iniciando…"
     resumo_base["task_id"] = getattr(self.request, "id", "") or ""
     lote.resumo = resumo_base
     lote.ok = False
@@ -135,6 +137,8 @@ def importar_fpd_task(
         lote.resumo = {
             **resumo,
             "status": "ok",
+            "progresso": 100,
+            "etapa": "Concluído",
             "storage_path": storage_path,
             "task_id": getattr(self.request, "id", "") or "",
         }
@@ -155,6 +159,8 @@ def importar_fpd_task(
         lote.resumo = {
             **(lote.resumo or {}),
             "status": "erro",
+            "progresso": int((lote.resumo or {}).get("progresso") or 0),
+            "etapa": "Falhou",
             "storage_path": storage_path,
             "task_id": getattr(self.request, "id", "") or "",
         }
@@ -193,7 +199,12 @@ def enfileirar_importacao_fpd(*, arquivo, nome_arquivo: str, user, gerencia: str
         arquivo_nome=nome,
         ok=False,
         erro="",
-        resumo={"status": "enfileirado", "storage_path": storage_path},
+        resumo={
+            "status": "enfileirado",
+            "progresso": 0,
+            "etapa": "Na fila…",
+            "storage_path": storage_path,
+        },
         criado_por=user if getattr(user, "is_authenticated", False) else None,
         gerencia=(gerencia or "")[:120],
     )
@@ -202,6 +213,8 @@ def enfileirar_importacao_fpd(*, arquivo, nome_arquivo: str, user, gerencia: str
         **(lote.resumo or {}),
         "task_id": async_result.id,
         "status": "enfileirado",
+        "progresso": 0,
+        "etapa": "Na fila…",
     }
     lote.save(update_fields=["resumo"])
     return lote

@@ -16,6 +16,7 @@ urlpatterns = [
     path("modo-teste/", views.toggle_modo_teste_view, name="gestao_modo_teste"),
     path("capilaridade/", views.capilaridade_view, name="gestao_capilaridade"),
     path("fpd/", views.fpd_view, name="gestao_fpd"),
+    path("fpd/status/", views.fpd_import_status, name="gestao_fpd_status"),
     path("churn/", views.churn_view, name="gestao_churn"),
     path("comissionamento/", views.comissionamento_view, name="gestao_comissionamento"),
     path("comissionamento/<int:pk>/download/", views.comissionamento_download_view, name="gestao_comissionamento_download"),

@@ -1442,6 +1442,44 @@ class FpdChurnTests(TestCase):
             processar_fpd(arquivo, f"{lote.id}.xlsx", lote)
         self.assertEqual(RelatorioFPD.objects.filter(parceiro=self.pdv).count(), 1)
 
+    def test_fpd_atualiza_progresso_no_lote(self):
+        mes = timezone.localdate().strftime("%m/%Y")
+        lote = LoteImportacao.objects.create(
+            tipo="fpd",
+            arquivo_nome="prog.xlsx",
+            ok=False,
+            resumo={"status": "processando", "progresso": 0, "etapa": "Na fila…"},
+        )
+        processar_fpd(
+            _xlsx(
+                [["APOLO", mes, "Aberta", "15 a 30 Dias", "FPD"]],
+                ["APELIDO", "REF_VENCTO", "SITUACAO_FATURA_MENSAL", "FAIXA", "INDICADOR"],
+            ),
+            "prog.xlsx",
+            lote,
+        )
+        lote.refresh_from_db()
+        self.assertEqual(lote.resumo.get("progresso"), 99)
+        self.assertIn("Finalizando", lote.resumo.get("etapa") or "")
+
+    def test_fpd_status_api(self):
+        user = get_user_model().objects.create_user("fpdstatus", password="x")
+        PerfilStaff.objects.create(user=user, papel=PerfilStaff.Papel.ESPECIALISTA)
+        LoteImportacao.objects.create(
+            tipo="fpd",
+            arquivo_nome="x.xlsx",
+            ok=False,
+            resumo={"status": "processando", "progresso": 40, "etapa": "PDVs 10/20"},
+            criado_por=user,
+        )
+        self.client.force_login(user)
+        resp = self.client.get(reverse("gestao_fpd_status"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["pending"])
+        self.assertEqual(data["progresso"], 40)
+        self.assertIn("PDVs", data["etapa"])
+
     def test_fpd_base_grande_nao_apaga_indicador_ausente(self):
         """Base nacional com só SPD na janela não pode sumir com o FPD da carteira."""
         mes = timezone.localdate().strftime("%m/%Y")

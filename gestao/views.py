@@ -1355,6 +1355,68 @@ def _pode_email_fpd(request) -> bool:
     return tem_acesso_interno(request.user) and smtp_configurado()
 
 
+def _fpd_status_payload(lote: LoteImportacao | None) -> dict:
+    if lote is None:
+        return {
+            "pending": False,
+            "lote_id": None,
+            "arquivo": "",
+            "status": "idle",
+            "progresso": 0,
+            "etapa": "",
+            "ok": None,
+            "aviso": "",
+            "erro": "",
+            "pdvs": None,
+            "relatorios": None,
+        }
+    resumo = lote.resumo or {}
+    status = (resumo.get("status") or ("ok" if lote.ok else "erro")).strip()
+    pending = (not lote.ok) and status in {"enfileirado", "processando"}
+    progresso = resumo.get("progresso")
+    try:
+        progresso = int(progresso) if progresso is not None else (100 if lote.ok else 0)
+    except (TypeError, ValueError):
+        progresso = 100 if lote.ok else 0
+    return {
+        "pending": pending,
+        "lote_id": lote.id,
+        "arquivo": lote.arquivo_nome or "",
+        "status": status,
+        "progresso": max(0, min(100, progresso)),
+        "etapa": (resumo.get("etapa") or "")[:160],
+        "ok": lote.ok if status in {"ok", "erro"} or lote.ok else None,
+        "aviso": (resumo.get("aviso") or lote.erro or "")[:500],
+        "erro": (lote.erro or "")[:500] if status == "erro" or (not lote.ok and not pending) else "",
+        "pdvs": resumo.get("pdvs"),
+        "relatorios": resumo.get("relatorios"),
+        "criado_em": lote.criado_em.isoformat() if lote.criado_em else "",
+    }
+
+
+@login_required
+def fpd_import_status(request: HttpRequest) -> HttpResponse:
+    from django.http import JsonResponse
+
+    pendente = (
+        LoteImportacao.objects.filter(
+            tipo=LoteImportacao.Tipo.FPD,
+            ok=False,
+            resumo__status__in=["enfileirado", "processando"],
+        )
+        .order_by("-criado_em")
+        .first()
+    )
+    if pendente is not None:
+        return JsonResponse(_fpd_status_payload(pendente))
+    ultimo = (
+        LoteImportacao.objects.filter(tipo=LoteImportacao.Tipo.FPD)
+        .order_by("-criado_em")
+        .first()
+    )
+    return JsonResponse(_fpd_status_payload(ultimo))
+
+
 @login_required
 def importar_fpd_view(request: HttpRequest) -> HttpResponse:
     form = UploadBaseForm(request.POST or None, request.FILES or None)
@@ -1371,9 +1433,7 @@ def importar_fpd_view(request: HttpRequest) -> HttpResponse:
             )
             messages.success(
                 request,
-                f"FPD enfileirado: {lote.arquivo_nome}. "
-                "Processamento em segundo plano (janela = últimos 3 meses de vencimento). "
-                "Atualize a página em alguns minutos para ver PDVs/relatórios.",
+                f"FPD enfileirado: {lote.arquivo_nome}. Acompanhe o progresso no botão.",
             )
             return _voltar(request, "gestao_fpd", extra=_fpd_extra(request))
         except Exception as exc:
