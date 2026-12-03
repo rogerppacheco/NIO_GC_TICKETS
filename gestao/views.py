@@ -2993,6 +2993,7 @@ def mensagem_livre_view(request: HttpRequest) -> HttpResponse:
                 request.user,
                 jid=request.POST.get("conversa") or "",
                 mensagem=request.POST.get("mensagem") or "",
+                imagem=request.FILES.get("imagem"),
             ),
         )
         return _voltar(request, "gestao_mensagem_livre")

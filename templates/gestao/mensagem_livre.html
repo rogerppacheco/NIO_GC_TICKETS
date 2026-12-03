@@ -29,7 +29,7 @@
   <a class="btn btn-secondary" href="{% url 'gestao_whatsapp' %}">Parear WhatsApp</a>
 </section>
 
-<form method="post" class="panel">
+<form method="post" class="panel" enctype="multipart/form-data">
   {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
   <div class="panel-h"><h2>Enviar</h2></div>
   <div class="panel-b">
@@ -55,7 +55,15 @@
       </select>
       <p class="help">{{ grupos|length }} grupo(s) e {{ individuais|length }} conversa(s) individual(is) já abertas. Não dá para digitar um número novo.</p>
       <label for="mensagem" style="margin-top:0.75rem;display:block">Mensagem</label>
-      <textarea id="mensagem" name="mensagem" rows="8" required placeholder="Digite a mensagem…"></textarea>
+      <textarea id="mensagem" name="mensagem" rows="8" placeholder="Digite a mensagem… (opcional se anexar imagem)"></textarea>
+      <label for="imagem" style="margin-top:0.75rem;display:block">Imagem (opcional)</label>
+      <input
+        id="imagem"
+        name="imagem"
+        type="file"
+        accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif"
+      >
+      <p class="help">Apenas PNG, JPG, JPEG, WEBP ou GIF (até 8 MB). A mensagem vira legenda da imagem.</p>
       <div class="form-actions" style="margin-top:0.85rem">
         <button class="btn btn-primary" type="submit">Enviar</button>
       </div>

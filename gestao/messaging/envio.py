@@ -1957,20 +1957,80 @@ def preparar_mensagem_livre(user: AbstractBaseUser | None) -> dict:
     }
 
 
+IMAGEM_LIVRE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+IMAGEM_LIVRE_MIMES = {
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+}
+IMAGEM_LIVRE_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _ler_imagem_mensagem_livre(uploaded) -> tuple[bytes, str, str] | str:
+    """Valida upload de imagem. Retorna (bytes, nome, mime) ou mensagem de erro."""
+    if uploaded is None:
+        return "Anexe uma imagem."
+    nome = Path(getattr(uploaded, "name", "") or "imagem.png").name
+    ext = Path(nome).suffix.lower()
+    mime_raw = (getattr(uploaded, "content_type", None) or "").split(";")[0].strip().lower()
+    if ext not in IMAGEM_LIVRE_EXTS and mime_raw not in IMAGEM_LIVRE_MIMES:
+        return "Só é permitido anexar imagem (PNG, JPG, JPEG, WEBP ou GIF)."
+    if mime_raw and mime_raw not in IMAGEM_LIVRE_MIMES and not mime_raw.startswith("image/"):
+        return "Só é permitido anexar imagem (PNG, JPG, JPEG, WEBP ou GIF)."
+    tamanho = int(getattr(uploaded, "size", 0) or 0)
+    if tamanho <= 0:
+        return "Arquivo de imagem vazio."
+    if tamanho > IMAGEM_LIVRE_MAX_BYTES:
+        return "Imagem acima de 8 MB."
+    try:
+        dados = uploaded.read()
+    except Exception as exc:  # pragma: no cover
+        return f"Falha ao ler a imagem: {exc}"
+    if not dados:
+        return "Arquivo de imagem vazio."
+    mime = mime_raw if mime_raw in IMAGEM_LIVRE_MIMES else None
+    if not mime:
+        mime = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        }.get(ext) or "image/jpeg"
+    if ext not in IMAGEM_LIVRE_EXTS:
+        # content-type ok, mas sem extensão reconhecida — força uma
+        nome = f"{Path(nome).stem or 'imagem'}.jpg"
+    return dados, nome[:80], mime
+
+
 def enviar_mensagem_livre(
     user: AbstractBaseUser | None,
     *,
     jid: str,
     mensagem: str,
+    imagem=None,
 ) -> ResumoEnvio:
-    """Texto livre só para uma conversa que já existe no WhatsApp logado."""
+    """Texto e/ou imagem só para uma conversa que já existe no WhatsApp logado."""
     texto = (mensagem or "").strip()
-    if not texto:
-        return ResumoEnvio(ignorados=1, detalhes=["Informe a mensagem."])
+    tem_imagem = imagem is not None and bool(getattr(imagem, "name", None) or getattr(imagem, "size", 0))
+    if not texto and not tem_imagem:
+        return ResumoEnvio(ignorados=1, detalhes=["Informe a mensagem ou anexe uma imagem."])
     if not (jid or "").strip():
         return ResumoEnvio(erros=1, detalhes=["Escolha uma conversa."])
     if not syncwa_configurado():
         return ResumoEnvio(erros=1, detalhes=["WhatsApp (Evolution) não configurado."])
+
+    imagem_dados = b""
+    imagem_nome = ""
+    imagem_mime = ""
+    if tem_imagem:
+        lido = _ler_imagem_mensagem_livre(imagem)
+        if isinstance(lido, str):
+            return ResumoEnvio(erros=1, detalhes=[lido])
+        imagem_dados, imagem_nome, imagem_mime = lido
+
     try:
         inst = instancia_da_sessao(user)
     except SyncWAError as exc:
@@ -1991,10 +2051,24 @@ def enviar_mensagem_livre(
             erros=1,
             detalhes=["Essa conversa não está aberta neste WhatsApp."],
         )
-    result = enviar_texto(conversa["jid"], texto, instance=inst)
+
+    if imagem_dados:
+        result = enviar_documento(
+            conversa["jid"],
+            conteudo=imagem_dados,
+            file_name=imagem_nome,
+            caption=texto[:1024],
+            mime_type=imagem_mime,
+            instance=inst,
+        )
+        msg_registro = f"[imagem] {imagem_nome}" + (f"\n{texto}" if texto else "")
+    else:
+        result = enviar_texto(conversa["jid"], texto, instance=inst)
+        msg_registro = texto
+
     _registrar(
         tipo=EnvioWhatsApp.Tipo.LIVRE,
-        mensagem=texto,
+        mensagem=msg_registro,
         destinatario=None,
         parceiro=None,
         user=user,

@@ -6296,6 +6296,8 @@ class MensagemLivreTests(TestCase):
         self.assertContains(r, "+55 (31) 98877-6655")
         self.assertContains(r, "Parceiros PP")
         self.assertContains(r, "Empresário")
+        self.assertContains(r, 'name="imagem"')
+        self.assertContains(r, 'accept="image/png,image/jpeg')
         self.assertNotContains(r, "Status")
         self.assertNotContains(r, "Canal")
         url = post.call_args.args[0]
@@ -6387,6 +6389,77 @@ class MensagemLivreTests(TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertEqual(EnvioWhatsApp.objects.filter(tipo=EnvioWhatsApp.Tipo.LIVRE).count(), 0)
         post.assert_not_called()
+
+    def test_envia_imagem_com_legenda(self):
+        import base64
+        from unittest.mock import patch
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from gestao.models import EnvioWhatsApp
+
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        arquivo = SimpleUploadedFile("foto.png", png, content_type="image/png")
+        self.client.force_login(self.spec)
+        with (
+            patch(
+                "gestao.messaging.evolution_connection.EvolutionConnectionService.get_status",
+                return_value=self._status(),
+            ),
+            patch("gestao.messaging.syncwa.requests.post", side_effect=self._post) as post,
+            patch("gestao.messaging.syncwa.requests.get") as get,
+        ):
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = {"instance": {"state": "open"}}
+            r = self.client.post(
+                reverse("gestao_mensagem_livre"),
+                {
+                    "conversa": "5531999887766@s.whatsapp.net",
+                    "mensagem": "Olha a foto",
+                    "imagem": arquivo,
+                },
+            )
+        self.assertEqual(r.status_code, 302)
+        envio = EnvioWhatsApp.objects.get(tipo=EnvioWhatsApp.Tipo.LIVRE)
+        self.assertEqual(envio.status, EnvioWhatsApp.Status.ENVIADO)
+        self.assertIn("[imagem] foto.png", envio.mensagem)
+        self.assertIn("Olha a foto", envio.mensagem)
+        media_calls = [c for c in post.call_args_list if "sendMedia" in c.args[0]]
+        self.assertEqual(len(media_calls), 1)
+        self.assertIn(f"/message/sendMedia/{self.inst.nome}", media_calls[0].args[0])
+        body = media_calls[0].kwargs.get("json") or {}
+        self.assertEqual(body.get("mediatype"), "image")
+        self.assertEqual(body.get("mimetype"), "image/png")
+
+    def test_recusa_anexo_que_nao_e_imagem(self):
+        from unittest.mock import patch
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from gestao.models import EnvioWhatsApp
+
+        pdf = SimpleUploadedFile("doc.pdf", b"%PDF-1.4", content_type="application/pdf")
+        self.client.force_login(self.spec)
+        with (
+            patch(
+                "gestao.messaging.evolution_connection.EvolutionConnectionService.get_status",
+                return_value=self._status(),
+            ),
+            patch("gestao.messaging.syncwa.requests.post", side_effect=self._post) as post,
+        ):
+            r = self.client.post(
+                reverse("gestao_mensagem_livre"),
+                {
+                    "conversa": "5531999887766@s.whatsapp.net",
+                    "mensagem": "com pdf",
+                    "imagem": pdf,
+                },
+            )
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(EnvioWhatsApp.objects.filter(tipo=EnvioWhatsApp.Tipo.LIVRE).count(), 0)
+        self.assertFalse(any("sendMedia" in c.args[0] or "sendText" in c.args[0] for c in post.call_args_list))
 
     def test_desconectado_nao_lista_conversas(self):
         from unittest.mock import patch
