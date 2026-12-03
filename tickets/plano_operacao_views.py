@@ -116,6 +116,34 @@ def plano_operacao_parceiro(request: HttpRequest) -> HttpResponse:
 
 
 @login_required
+def plano_operacao_preview(request: HttpRequest) -> HttpResponse:
+    """Prévia do formulário que o parceiro preenche (somente leitura)."""
+    if not tem_acesso_interno(request.user):
+        raise Http404()
+    campanha = campanha_ativa() or CampanhaFormulario.objects.order_by("-data_inicio").first()
+    if not campanha:
+        messages.warning(request, "Nenhuma campanha cadastrada.")
+        return redirect("plano_operacao_equipe")
+    plano = PlanoOperacaoResposta(
+        campanha=campanha,
+        status=PlanoOperacaoResposta.Status.RASCUNHO,
+    )
+    return render(
+        request,
+        "tickets/plano_operacao/parceiro_form.html",
+        {
+            "campanha": campanha,
+            "plano": plano,
+            "parceiro": None,
+            "contato": None,
+            "linhas": _linhas_grade(campanha, None),
+            "somente_leitura": True,
+            "modo_preview": True,
+        },
+    )
+
+
+@login_required
 def plano_operacao_equipe(request: HttpRequest) -> HttpResponse:
     if not tem_acesso_interno(request.user):
         raise Http404()

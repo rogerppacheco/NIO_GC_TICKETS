@@ -107,6 +107,19 @@ class PlanoOperacaoTests(TestCase):
         self.assertContains(r, "Planos de operação")
         self.assertContains(r, reverse("plano_operacao_equipe"))
 
+    def test_equipe_ve_previa_do_formulario(self):
+        self.client.force_login(self.spec)
+        lista = self.client.get(reverse("plano_operacao_equipe"))
+        self.assertEqual(lista.status_code, 200)
+        self.assertContains(lista, reverse("plano_operacao_preview"))
+        self.assertContains(lista, "Ver formulário")
+        r = self.client.get(reverse("plano_operacao_preview"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Prévia do formulário")
+        self.assertContains(r, "1 e 2 · Escala e meta diária")
+        self.assertContains(r, "Ações de presença")
+        self.assertContains(r, "Responsável pela execução")
+
     def test_parceiro_envia_e_reenvia_mesmo_registro(self):
         self._login_pdv()
         r = self.client.post(reverse("plano_operacao_parceiro"), self._payload_completo())
