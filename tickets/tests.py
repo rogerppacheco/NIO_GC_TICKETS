@@ -11,6 +11,7 @@ from django.utils.datastructures import MultiValueDict
 from .acesso import eh_gestor, qs_equipe, qs_especialistas, tickets_visiveis
 from .demanda_campos import (
     LABELS_POR_TIPO,
+    LABELS_SIMPLES,
     TIPOS_KIT_OPERACAO,
     contexto_demanda_para_resposta,
     montar_abas_tratamento,
@@ -588,6 +589,25 @@ class MatrizOperacaoDemandaTests(TestCase):
         form = TicketCreateForm(data=self._kit(sa=""))
         self.assertFalse(form.is_valid())
         self.assertIn("sa", form.errors)
+
+    def test_cancelamento_reemissao_exige_cpf(self):
+        cfg = schema_tipo(TipoDemanda.CANCELAMENTO_REEMISSAO)
+        self.assertIn("documento_cliente", cfg["campos"])
+        self.assertIn("documento_cliente", cfg["obrigatorios"])
+        labels = {**LABELS_SIMPLES, **LABELS_POR_TIPO.get(TipoDemanda.CANCELAMENTO_REEMISSAO, {})}
+        self.assertEqual(labels.get("documento_cliente"), "CPF do cliente")
+        sem_cpf = TicketCreateForm(
+            data=self._kit(tipo=TipoDemanda.CANCELAMENTO_REEMISSAO)
+        )
+        self.assertFalse(sem_cpf.is_valid())
+        self.assertIn("documento_cliente", sem_cpf.errors)
+        ok = TicketCreateForm(
+            data=self._kit(
+                tipo=TipoDemanda.CANCELAMENTO_REEMISSAO,
+                documento_cliente="12345678901",
+            )
+        )
+        self.assertTrue(ok.is_valid(), ok.errors)
 
     def test_vazamento_exige_evidencia_e_data(self):
         form = TicketCreateForm(

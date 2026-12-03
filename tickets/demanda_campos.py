@@ -469,11 +469,12 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
         ],
     },
     TipoDemanda.CANCELAMENTO_REEMISSAO: {
-        "titulo": "OS, SA, cliente, endereço, data e detalhe do cancelamento/reemissão",
+        "titulo": "OS, SA, cliente, CPF, endereço, data e detalhe do cancelamento/reemissão",
         "campos": [
             "pedido",
             "sa",
             "nome_cliente",
+            "documento_cliente",
             "solicitante_nome",
             "solicitante_contato",
             "cep",
@@ -494,6 +495,7 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
             "pedido",
             "sa",
             "nome_cliente",
+            "documento_cliente",
             "solicitante_nome",
             "solicitante_contato",
             "cep",
@@ -700,6 +702,9 @@ LABELS_POR_TIPO: dict[str, dict[str, str]] = {
         "motivo_reparo": "Solicitação",
         "descricao": "Descreva a solicitação",
     },
+    TipoDemanda.CANCELAMENTO_REEMISSAO: {
+        "documento_cliente": "CPF do cliente",
+    },
 }
 
 TIPOS_KIT_OPERACAO = (
@@ -814,6 +819,16 @@ for _tipo_kit in TIPOS_KIT_OPERACAO:
         "tipo_pendencia",
         "recorrencia",
     ]
+CAMPOS_CONTEXTO_RESPOSTA[TipoDemanda.CANCELAMENTO_REEMISSAO] = [
+    "pedido",
+    "sa",
+    "nome_cliente",
+    "documento_cliente",
+    "endereco_completo",
+    "data_desejada",
+    "tipo_pendencia",
+    "recorrencia",
+]
 
 
 def schema_tipo(tipo: str) -> dict:
