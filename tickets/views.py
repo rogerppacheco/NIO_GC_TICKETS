@@ -715,6 +715,7 @@ _DESTINO_APOS_CONTATO = {
     "rota": "rota_portal",
     "vertical": "vertical_portal",
     "bko": "bko_portal",
+    "plano": "plano_operacao_parceiro",
     "formulario": "abrir_demanda_form",
     "demanda": "abrir_demanda_form",
     "minhas": "minhas_demandas",
@@ -727,6 +728,7 @@ _URL_PARA_NEXT = {
     "rota_portal": "rota",
     "vertical_portal": "vertical",
     "bko_portal": "bko",
+    "plano_operacao_parceiro": "plano",
     "consulta_busca": "consulta",
 }
 

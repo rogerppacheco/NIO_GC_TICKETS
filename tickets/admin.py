@@ -5,6 +5,7 @@ from .models import (
     BkoAvaliacaoParceiro,
     BkoCompetencia,
     BlocoVertical,
+    CampanhaFormulario,
     CheckinRotaDiaria,
     Comunicado,
     ComunicadoAnexo,
@@ -14,6 +15,7 @@ from .models import (
     Mascara,
     Mensagem,
     Parceiro,
+    PlanoOperacaoResposta,
     ProblemaChamadoTI,
     ParceiroPraca,
     PerfilStaff,
@@ -265,4 +267,20 @@ class ComunicadoLeituraAdmin(admin.ModelAdmin):
     list_filter = ("entendeu",)
     search_fields = ("comunicado__titulo", "usuario__username")
     raw_id_fields = ("comunicado", "usuario", "ticket")
+
+
+@admin.register(CampanhaFormulario)
+class CampanhaFormularioAdmin(admin.ModelAdmin):
+    list_display = ("titulo", "slug", "ativo", "ano", "data_inicio", "data_fim")
+    list_filter = ("ativo", "ano")
+    search_fields = ("titulo", "slug")
+    prepopulated_fields = {"slug": ("titulo",)}
+
+
+@admin.register(PlanoOperacaoResposta)
+class PlanoOperacaoRespostaAdmin(admin.ModelAdmin):
+    list_display = ("parceiro", "campanha", "status", "enviado_em", "atualizado_em")
+    list_filter = ("status", "campanha")
+    search_fields = ("parceiro__codigo_pdv", "parceiro__nome", "responsavel_nome")
+    raw_id_fields = ("parceiro", "contato", "preenchido_por", "revisado_por", "campanha")
 

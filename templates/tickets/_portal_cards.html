@@ -39,6 +39,12 @@
     <p>Indicadores de qualidade, pesos e % de aderência ao projeto.</p>
     <span class="consulta-tag">SPD · FPD · Match · Aproveitamento · Churn</span>
   </a>
+  <a class="consulta-card" href="{% url 'plano_operacao_equipe' %}">
+    <span class="consulta-ico">📅</span>
+    <h2>Planos de operação</h2>
+    <p>Respostas dos PDVs, aprovação/ajuste e exportação.</p>
+    <span class="consulta-tag">21–31/dez</span>
+  </a>
   {% else %}
   <a class="consulta-card" href="{% if portal_parceiro and portal_contato %}{% url 'rota_portal' %}{% else %}{% url 'portal_contato' %}?next=rota{% endif %}">
     <span class="consulta-ico">🗺️</span>
@@ -58,6 +64,14 @@
     <p>Seu scorecard de qualidade e % de aderência ao projeto.</p>
     <span class="consulta-tag">Meus indicadores</span>
   </a>
+  {% if plano_operacao_campanha_ativa %}
+  <a class="consulta-card" href="{% if portal_parceiro and portal_contato %}{% url 'plano_operacao_parceiro' %}{% else %}{% url 'portal_contato' %}?next=plano{% endif %}">
+    <span class="consulta-ico">📅</span>
+    <h2>Plano de operação</h2>
+    <p>Preencha escala, metas e ações de 21 a 31/dez para análise do especialista.</p>
+    <span class="consulta-tag">Campanha ativa</span>
+  </a>
+  {% endif %}
   <a class="consulta-card" href="{% url 'abrir_demanda_form' %}">
     <span class="consulta-ico">🎫</span>
     <h2>Abrir demanda</h2>

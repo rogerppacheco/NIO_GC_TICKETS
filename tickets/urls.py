@@ -13,6 +13,7 @@ from . import (
     guia_views,
     reuniao_views,
     wifi_views,
+    plano_operacao_views,
 )
 
 urlpatterns = [
@@ -136,6 +137,36 @@ urlpatterns = [
         "abrir/calculadora-wifi/",
         wifi_views.wifi_calculadora,
         name="wifi_calculadora",
+    ),
+    path(
+        "abrir/plano-operacao/",
+        plano_operacao_views.plano_operacao_parceiro,
+        name="plano_operacao_parceiro",
+    ),
+    path(
+        "plano-operacao/",
+        plano_operacao_views.plano_operacao_equipe,
+        name="plano_operacao_equipe",
+    ),
+    path(
+        "plano-operacao/export.xlsx",
+        plano_operacao_views.plano_operacao_export,
+        name="plano_operacao_export",
+    ),
+    path(
+        "plano-operacao/toggle/",
+        plano_operacao_views.plano_operacao_toggle_ativo,
+        name="plano_operacao_toggle",
+    ),
+    path(
+        "plano-operacao/<int:pk>/",
+        plano_operacao_views.plano_operacao_detalhe,
+        name="plano_operacao_detalhe",
+    ),
+    path(
+        "plano-operacao/<int:pk>/revisar/",
+        plano_operacao_views.plano_operacao_revisar,
+        name="plano_operacao_revisar",
     ),
     path("abrir/rota/", rota_views.rota_portal, name="rota_portal"),
     path("abrir/rota/api/hoje/", rota_views.rota_api_hoje, name="rota_api_hoje"),

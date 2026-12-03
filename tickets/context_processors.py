@@ -22,6 +22,7 @@ def nav_counts(request):
         "eh_parceiro": False,
         "tem_acesso_interno": False,
         "comunicados_nao_lidos": 0,
+        "plano_operacao_campanha_ativa": None,
     }
     user = getattr(request, "user", None)
     if user and user.is_authenticated:
@@ -47,6 +48,10 @@ def nav_counts(request):
         from .comunicados import contar_nao_lidos
 
         ctx["comunicados_nao_lidos"] = contar_nao_lidos(user)
+
+        from tickets.plano_operacao_service import campanha_ativa
+
+        ctx["plano_operacao_campanha_ativa"] = campanha_ativa()
 
         pdv = parceiro_de(user)
         if pdv:

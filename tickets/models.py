@@ -1729,6 +1729,116 @@ class BkoAvaliacaoParceiro(models.Model):
         return f"{self.parceiro} · {self.competencia.anomes} · {self.aderencia_pct:.1f}%"
 
 
+class CampanhaFormulario(models.Model):
+    """Campanha de formulário fixo (ex.: plano de operação 21–31/dez)."""
+
+    titulo = models.CharField(max_length=180)
+    slug = models.SlugField(max_length=80, unique=True)
+    descricao = models.TextField(blank=True)
+    ativo = models.BooleanField(default=True, db_index=True)
+    ano = models.PositiveIntegerField(default=2026)
+    data_inicio = models.DateField()
+    data_fim = models.DateField()
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-ativo", "-data_inicio"]
+        verbose_name = "Campanha de formulário"
+        verbose_name_plural = "Campanhas de formulário"
+
+    def __str__(self) -> str:
+        return self.titulo
+
+    def datas_operacao(self) -> list:
+        from datetime import timedelta
+
+        dias = []
+        atual = self.data_inicio
+        while atual <= self.data_fim:
+            dias.append(atual)
+            atual += timedelta(days=1)
+        return dias
+
+
+class PlanoOperacaoResposta(models.Model):
+    class Status(models.TextChoices):
+        RASCUNHO = "rascunho", "Rascunho"
+        ENVIADO = "enviado", "Enviado"
+        AJUSTAR = "ajustar", "Ajustar"
+        REENVIADO = "reenviado", "Reenviado"
+        APROVADO = "aprovado", "Aprovado"
+
+    campanha = models.ForeignKey(
+        CampanhaFormulario,
+        on_delete=models.CASCADE,
+        related_name="respostas",
+    )
+    parceiro = models.ForeignKey(
+        Parceiro,
+        on_delete=models.CASCADE,
+        related_name="planos_operacao",
+    )
+    contato = models.ForeignKey(
+        ContatoParceiro,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="planos_operacao",
+    )
+    preenchido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="planos_operacao_preenchidos",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.RASCUNHO,
+        db_index=True,
+    )
+    escala_diaria = models.JSONField(default=dict, blank=True)
+    metas_vb_du = models.JSONField(default=dict, blank=True)
+    acoes_presenca = models.TextField(blank=True)
+    acoes_produtividade = models.TextField(blank=True)
+    responsavel_nome = models.CharField(max_length=120, blank=True)
+    responsavel_funcao = models.CharField(max_length=120, blank=True)
+    responsavel_contato = models.CharField(max_length=40, blank=True)
+    responsavel_substituto = models.CharField(max_length=180, blank=True)
+    parecer_especialista = models.TextField(blank=True)
+    revisado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="planos_operacao_revisados",
+    )
+    revisado_em = models.DateTimeField(null=True, blank=True)
+    enviado_em = models.DateTimeField(null=True, blank=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-atualizado_em"]
+        verbose_name = "Plano de operação (resposta)"
+        verbose_name_plural = "Planos de operação (respostas)"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["campanha", "parceiro"],
+                name="uniq_plano_operacao_campanha_parceiro",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.parceiro} · {self.campanha} · {self.status}"
+
+    @property
+    def pode_editar_parceiro(self) -> bool:
+        return self.status != self.Status.APROVADO
+
+
 from tickets.consultas.vtal_models import (  # noqa: E402, F401
     VtalDadosViabilidade,
     VtalFonteDados,

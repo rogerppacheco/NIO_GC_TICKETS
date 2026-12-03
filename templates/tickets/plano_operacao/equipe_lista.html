@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Planos de operação · NIO{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>Planos de operação</h1>
+    {% if campanha %}
+      <p>{{ campanha.titulo }} · {{ campanha.data_inicio|date:"d/m" }}–{{ campanha.data_fim|date:"d/m/Y" }}
+        {% if campanha.ativo %}<span class="pill resolvido">Ativa</span>{% else %}<span class="pill cancelado">Inativa</span>{% endif %}
+      </p>
+    {% else %}
+      <p class="help">Nenhuma campanha cadastrada.</p>
+    {% endif %}
+  </div>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-start">
+    {% if campanha %}
+      <a class="btn btn-secondary" href="{% url 'plano_operacao_export' %}">Exportar Excel</a>
+    {% endif %}
+    {% if pode_toggle and campanha %}
+      <form method="post" action="{% url 'plano_operacao_toggle' %}">
+        {% csrf_token %}
+        <input type="hidden" name="campanha_id" value="{{ campanha.pk }}">
+        <button class="btn btn-secondary" type="submit">{% if campanha.ativo %}Desativar{% else %}Ativar{% endif %} campanha</button>
+      </form>
+    {% endif %}
+    <a class="btn btn-secondary" href="{% url 'portal_inicio' %}">← Início</a>
+  </div>
+</div>
+
+{% if campanha %}
+<div class="help" style="margin-bottom:1rem;display:flex;gap:0.85rem;flex-wrap:wrap;align-items:center">
+  {% for c in status_cards %}
+    <a href="?status={{ c.code }}{% if q %}&q={{ q|urlencode }}{% endif %}">{% if status_filtro == c.code %}<strong>{% endif %}{{ c.label }} ({{ c.n }}){% if status_filtro == c.code %}</strong>{% endif %}</a>
+  {% endfor %}
+  {% if status_filtro %}<a href="?{% if q %}q={{ q|urlencode }}{% endif %}">Limpar filtro</a>{% endif %}
+</div>
+
+<form method="get" style="margin-bottom:1rem;display:flex;gap:0.5rem">
+  {% if status_filtro %}<input type="hidden" name="status" value="{{ status_filtro }}">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="Buscar PDV ou nome" class="inp" style="max-width:280px">
+  <button class="btn btn-secondary" type="submit">Buscar</button>
+</form>
+
+<div class="panel">
+  <div class="panel-b" style="overflow-x:auto">
+    <table class="table" style="width:100%">
+      <thead>
+        <tr>
+          <th>PDV</th>
+          <th>Parceiro</th>
+          <th>Status</th>
+          <th>Responsável</th>
+          <th>Atualizado</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in respostas %}
+        <tr>
+          <td>{{ r.parceiro.codigo_pdv }}</td>
+          <td>{{ r.parceiro.nome }}</td>
+          <td><span class="pill {{ r.status }}">{{ r.get_status_display }}</span></td>
+          <td>{{ r.responsavel_nome|default:"—" }}</td>
+          <td>{{ r.atualizado_em|date:"d/m/Y H:i" }}</td>
+          <td><a href="{% url 'plano_operacao_detalhe' r.pk %}">Abrir</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="help">Nenhuma resposta neste filtro.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

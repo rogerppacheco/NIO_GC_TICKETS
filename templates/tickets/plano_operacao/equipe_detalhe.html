@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Plano · {{ plano.parceiro.nome }}{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>{{ plano.parceiro.codigo_pdv }} — {{ plano.parceiro.nome }}</h1>
+    <p>{{ campanha.titulo }} · <span class="pill {{ plano.status }}">{{ plano.get_status_display }}</span></p>
+  </div>
+  <a class="btn btn-secondary" href="{% url 'plano_operacao_equipe' %}">← Lista</a>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Escala e metas</h2></div>
+  <div class="panel-b" style="overflow-x:auto">
+    <table class="table" style="width:100%;min-width:420px">
+      <thead><tr><th>Data</th><th>Vendedores</th><th>Meta VB DU</th></tr></thead>
+      <tbody>
+        {% for L in linhas %}
+        <tr>
+          <td>{{ L.label }}</td>
+          <td>{{ L.escala|default:"0" }}</td>
+          <td>{{ L.meta|default:"0" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid-2" style="gap:1rem;margin-bottom:1rem">
+  <div class="panel">
+    <div class="panel-h"><h2>Ações de presença</h2></div>
+    <div class="panel-b"><p style="white-space:pre-wrap;margin:0">{{ plano.acoes_presenca|default:"—" }}</p></div>
+  </div>
+  <div class="panel">
+    <div class="panel-h"><h2>Ações de produtividade</h2></div>
+    <div class="panel-b"><p style="white-space:pre-wrap;margin:0">{{ plano.acoes_produtividade|default:"—" }}</p></div>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Responsável</h2></div>
+  <div class="panel-b">
+    <p><strong>{{ plano.responsavel_nome|default:"—" }}</strong> · {{ plano.responsavel_funcao|default:"—" }}</p>
+    <p class="help">Contato: {{ plano.responsavel_contato|default:"—" }} · Substituto: {{ plano.responsavel_substituto|default:"—" }}</p>
+  </div>
+</div>
+
+{% if plano.parecer_especialista %}
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Parecer atual</h2></div>
+  <div class="panel-b">
+    <p style="white-space:pre-wrap;margin:0">{{ plano.parecer_especialista }}</p>
+    {% if plano.revisado_por %}<p class="help">Por {{ plano.revisado_por.get_full_name|default:plano.revisado_por.username }} em {{ plano.revisado_em|date:"d/m/Y H:i" }}</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if pode_revisar %}
+<form method="post" action="{% url 'plano_operacao_revisar' plano.pk %}" class="panel">
+  {% csrf_token %}
+  <div class="panel-h"><h2>Revisão do especialista</h2></div>
+  <div class="panel-b">
+    <label>Parecer (obrigatório para pedir ajuste)
+      <textarea name="parecer_especialista" rows="4" class="inp" placeholder="Pontos frágeis ou confirmação de aprovação…">{{ plano.parecer_especialista }}</textarea>
+    </label>
+    <div class="form-actions" style="margin-top:0.85rem;display:flex;gap:0.75rem;flex-wrap:wrap">
+      <button class="btn btn-primary" type="submit" name="acao" value="aprovar">Aprovar</button>
+      <button class="btn btn-secondary" type="submit" name="acao" value="ajustar">Pedir ajuste</button>
+    </div>
+  </div>
+</form>
+{% elif plano.status == "aprovado" %}
+<p class="help">Plano aprovado — revisão encerrada.</p>
+{% endif %}
+{% endblock %}

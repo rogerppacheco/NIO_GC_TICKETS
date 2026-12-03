@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Plano de operação · {{ parceiro.nome }}{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>{{ campanha.titulo }}</h1>
+    <p>Preencha o plano do PDV {{ parceiro.codigo_pdv }} — {{ parceiro.nome }}. O especialista vai analisar e pode pedir ajuste ou aprovar.</p>
+    <p class="help">Status:
+      <span class="pill {{ plano.status }}">{{ plano.get_status_display }}</span>
+      {% if plano.enviado_em %} · Enviado em {{ plano.enviado_em|date:"d/m/Y H:i" }}{% endif %}
+    </p>
+  </div>
+  <a class="btn btn-secondary" href="{% url 'portal_parceiro' %}">← Portal</a>
+</div>
+
+{% if plano.status == "ajustar" and plano.parecer_especialista %}
+<div class="panel" style="margin-bottom:1rem;border-left:4px solid #c2410c">
+  <div class="panel-b">
+    <strong>Parecer do especialista — ajuste necessário</strong>
+    <p style="white-space:pre-wrap;margin:0.5rem 0 0">{{ plano.parecer_especialista }}</p>
+  </div>
+</div>
+{% endif %}
+
+{% if campanha.descricao %}
+<p class="help" style="white-space:pre-wrap">{{ campanha.descricao }}</p>
+{% endif %}
+
+<form method="post" class="panel">
+  {% csrf_token %}
+  <div class="panel-h"><h2>1 e 2 · Escala e meta diária ({{ campanha.data_inicio|date:"d/m" }}–{{ campanha.data_fim|date:"d/m/Y" }})</h2></div>
+  <div class="panel-b" style="overflow-x:auto">
+    <p class="help">Informe vendedores ativos e meta de VB DU por dia — sem usar só média do período.</p>
+    <table class="table" style="width:100%;min-width:480px">
+      <thead>
+        <tr><th>Data</th><th>Vendedores ativos</th><th>Meta VB DU</th></tr>
+      </thead>
+      <tbody>
+        {% for L in linhas %}
+        <tr>
+          <td>{{ L.label }}</td>
+          <td>
+            <input type="number" min="0" name="escala_{{ L.chave }}" value="{{ L.escala }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem">
+          </td>
+          <td>
+            <input type="number" min="0" name="meta_{{ L.chave }}" value="{{ L.meta }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem">
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel-h"><h2>3 · Ações de presença</h2></div>
+  <div class="panel-b">
+    <p class="help">Mecânica executável: público, regra, valor, período, critério e data de pagamento (quando houver incentivo).</p>
+    <textarea name="acoes_presenca" rows="5" class="inp" {% if somente_leitura %}readonly{% endif %}>{{ plano.acoes_presenca }}</textarea>
+  </div>
+
+  <div class="panel-h"><h2>4 · Ações de produtividade</h2></div>
+  <div class="panel-b">
+    <p class="help">Para cada ação: o quê, onde, quando, como, equipe envolvida e responsável.</p>
+    <textarea name="acoes_produtividade" rows="5" class="inp" {% if somente_leitura %}readonly{% endif %}>{{ plano.acoes_produtividade }}</textarea>
+  </div>
+
+  <div class="panel-h"><h2>5 · Responsável pela execução</h2></div>
+  <div class="panel-b" style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem">
+    <label>Nome
+      <input type="text" name="responsavel_nome" class="inp" value="{{ plano.responsavel_nome }}" {% if somente_leitura %}readonly{% endif %}>
+    </label>
+    <label>Função
+      <input type="text" name="responsavel_funcao" class="inp" value="{{ plano.responsavel_funcao }}" {% if somente_leitura %}readonly{% endif %}>
+    </label>
+    <label>Contato (WhatsApp)
+      <input type="text" name="responsavel_contato" class="inp" value="{{ plano.responsavel_contato }}" {% if somente_leitura %}readonly{% endif %}>
+    </label>
+    <label>Substituto (nome + contato)
+      <input type="text" name="responsavel_substituto" class="inp" value="{{ plano.responsavel_substituto }}" {% if somente_leitura %}readonly{% endif %}>
+    </label>
+  </div>
+
+  {% if not somente_leitura %}
+  <div class="form-actions" style="padding:1rem;display:flex;gap:0.75rem;flex-wrap:wrap">
+    <button class="btn btn-secondary" type="submit" name="acao" value="rascunho">Salvar rascunho</button>
+    <button class="btn btn-primary" type="submit" name="acao" value="enviar">Enviar para análise</button>
+  </div>
+  {% else %}
+  <p class="help" style="padding:1rem">Plano aprovado — somente leitura.</p>
+  {% endif %}
+</form>
+{% endblock %}
