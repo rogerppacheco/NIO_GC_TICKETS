@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{% if modo_preview %}Formulário · {{ campanha.titulo }}{% else %}Plano de operação · {{ parceiro.nome }}{% endif %}{% endblock %}
+{% block main_class %}wrap wrap-wide{% endblock %}
 {% block content %}
 <div class="hero">
   <div>
@@ -129,7 +130,13 @@
 
       <h3 style="margin:0.5rem 0;font-size:1rem">01–20 · Aceleração</h3>
       <div style="overflow-x:auto">
-        <table class="table" style="width:100%;min-width:720px" id="tabela-acoes-01-20">
+        <table class="table acoes-table" id="tabela-acoes-01-20">
+          <colgroup>
+            <col class="col-acao">
+            <col class="col-mecanica">
+            <col class="col-previsao">
+            <col class="col-resp">
+          </colgroup>
           <thead>
             <tr>
               <th>Ação e objetivo</th>
@@ -142,7 +149,7 @@
             {% for a in acoes_01_20 %}
             <tr>
               <td><input type="text" name="acoes_01_20_{{ forloop.counter0 }}_acao" value="{{ a.acao }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: Viagem BTU para elevar produção"></td>
-              <td><textarea name="acoes_01_20_{{ forloop.counter0 }}_mecanica" rows="2" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: 4 vendedores em Montes Claros, dias 14 e 17/12">{{ a.mecanica }}</textarea></td>
+              <td><textarea name="acoes_01_20_{{ forloop.counter0 }}_mecanica" rows="3" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: 4 vendedores em Montes Claros, dias 14 e 17/12">{{ a.mecanica }}</textarea></td>
               <td><input type="text" name="acoes_01_20_{{ forloop.counter0 }}_previsao_vendas" value="{{ a.previsao_vendas }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: 32 vendas no período"></td>
               <td><input type="text" name="acoes_01_20_{{ forloop.counter0 }}_responsavel" value="{{ a.responsavel }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Nome"></td>
             </tr>
@@ -156,7 +163,13 @@
 
       <h3 style="margin:1.25rem 0 0.5rem;font-size:1rem">21–31 · Sustentação / recuperação</h3>
       <div style="overflow-x:auto">
-        <table class="table" style="width:100%;min-width:720px" id="tabela-acoes-21-31">
+        <table class="table acoes-table" id="tabela-acoes-21-31">
+          <colgroup>
+            <col class="col-acao">
+            <col class="col-mecanica">
+            <col class="col-previsao">
+            <col class="col-resp">
+          </colgroup>
           <thead>
             <tr>
               <th>Ação e objetivo</th>
@@ -169,7 +182,7 @@
             {% for a in acoes_21_31 %}
             <tr>
               <td><input type="text" name="acoes_21_31_{{ forloop.counter0 }}_acao" value="{{ a.acao }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: Campanha de presença + produção"></td>
-              <td><textarea name="acoes_21_31_{{ forloop.counter0 }}_mecanica" rows="2" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: R$ 100 para quem cumprir escala 21–31 e entregar 5 vendas">{{ a.mecanica }}</textarea></td>
+              <td><textarea name="acoes_21_31_{{ forloop.counter0 }}_mecanica" rows="3" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: R$ 100 para quem cumprir escala 21–31 e entregar 5 vendas">{{ a.mecanica }}</textarea></td>
               <td><input type="text" name="acoes_21_31_{{ forloop.counter0 }}_previsao_vendas" value="{{ a.previsao_vendas }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: 25 vendas no período"></td>
               <td><input type="text" name="acoes_21_31_{{ forloop.counter0 }}_responsavel" value="{{ a.responsavel }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Nome"></td>
             </tr>
@@ -251,7 +264,7 @@
     var tr = document.createElement("tr");
     tr.innerHTML =
       '<td><input type="text" name="' + prefix + '_' + idx + '_acao" class="inp"></td>' +
-      '<td><textarea name="' + prefix + '_' + idx + '_mecanica" rows="2" class="inp"></textarea></td>' +
+      '<td><textarea name="' + prefix + '_' + idx + '_mecanica" rows="3" class="inp"></textarea></td>' +
       '<td><input type="text" name="' + prefix + '_' + idx + '_previsao_vendas" class="inp"></td>' +
       '<td><input type="text" name="' + prefix + '_' + idx + '_responsavel" class="inp"></td>';
     tbody.appendChild(tr);
