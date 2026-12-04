@@ -137,8 +137,12 @@ class PlanoOperacaoTests(TestCase):
         r = self.client.get(reverse("plano_operacao_preview"))
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Prévia do formulário")
+        self.assertContains(r, "1. Identificação")
+        self.assertContains(r, "2. Escala 01–20")
+        self.assertContains(r, "3. Escala 21–31")
+        self.assertContains(r, "4. Ações")
+        self.assertContains(r, "5. Compromisso")
         self.assertContains(r, "01–20 · Aceleração")
-        self.assertContains(r, "21–31 · Sustentação")
         self.assertContains(r, "Compromisso do parceiro")
 
     def test_parceiro_envia_e_reenvia_mesmo_registro(self):
