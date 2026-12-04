@@ -11,8 +11,22 @@ import pandas as pd
 from django.core.files.base import ContentFile
 
 from ..models import Destinatario, LoteImportacao, RelatorioComissionamento
-from ..parceiros import normalizar_razao
+from ..parceiros import indice_parceiros, normalizar_razao, resolver_parceiro_id
 from tickets.models import Parceiro
+
+
+def _razao_casa_com_chaves(razao_norm: str, chaves_norm: set[str]) -> bool:
+    """Casa razão da planilha com chaves do PDV (igualdade ou prefixo)."""
+    if not razao_norm:
+        return False
+    if razao_norm in chaves_norm:
+        return True
+    for chave in chaves_norm:
+        if not chave or len(chave) < 3:
+            continue
+        if razao_norm.startswith(chave + " ") or chave.startswith(razao_norm + " "):
+            return True
+    return False
 
 
 def _norm_texto(v) -> str:
@@ -31,18 +45,28 @@ def extrair_razoes_sociais(texto: str) -> list[str]:
 
 
 def mapa_pdv_razoes() -> dict[int, dict]:
-    """parceiro_id → {pdv_nome, razoes, email_especialista} a partir do cadastro do PDV (+ legado destinatários)."""
+    """parceiro_id → {pdv_nome, razoes, email_especialista} a partir do cadastro do PDV (+ legado destinatários).
+
+    Inclui razão social e o nome fantasia do PDV como chaves de casamento com a planilha.
+    """
     mapa: dict[int, dict] = {}
-    for parceiro in Parceiro.objects.filter(ativo=True).exclude(razao_social="").select_related("especialista"):
+    for parceiro in Parceiro.objects.filter(ativo=True).select_related("especialista"):
         email_esp = ""
         nome_esp = ""
         if parceiro.especialista:
             if parceiro.especialista.email:
                 email_esp = parceiro.especialista.email.strip()
             nome_esp = (parceiro.especialista.get_full_name() or parceiro.especialista.username).strip()
+        razoes: list[str] = []
+        if (parceiro.razao_social or "").strip():
+            razoes.append(parceiro.razao_social.strip())
+        if (parceiro.nome or "").strip():
+            razoes.append(parceiro.nome.strip())
+        if not razoes:
+            continue
         mapa[parceiro.id] = {
             "pdv_nome": parceiro.nome,
-            "razoes": [parceiro.razao_social.strip()],
+            "razoes": razoes,
             "email_especialista": email_esp,
             "especialista_nome": nome_esp,
         }
@@ -502,21 +526,44 @@ def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
         base_nome = Path(nome).stem
         gerados = 0
         sem_linhas = 0
+        razoes_casadas: set[str] = set()
+        chaves_por_pid: dict[int, set[str]] = {
+            pid: {normalizar_razao(r) for r in info["razoes"] if normalizar_razao(r)}
+            for pid, info in mapa.items()
+        }
+        indice = indice_parceiros()
+
+        def _pid_para_razao(bruto: str) -> int | None:
+            n = normalizar_razao(str(bruto))
+            if not n:
+                return None
+            for pid, chaves in chaves_por_pid.items():
+                if _razao_casa_com_chaves(n, chaves):
+                    return pid
+            return resolver_parceiro_id(str(bruto), indice)
+
+        df_pedido = df_pedido.copy()
+        df_linha = df_linha.copy()
+        df_pedido["_pid_comiss"] = df_pedido[col_razao_pedido].map(_pid_para_razao)
+        df_linha["_pid_comiss"] = df_linha[col_razao_linha].map(_pid_para_razao)
 
         for parceiro_id, info in mapa.items():
             pdv_nome = info["pdv_nome"]
-            razoes_norm = {normalizar_razao(r) for r in info["razoes"]}
-            mask_pedido = df_pedido[col_razao_pedido].apply(lambda v: normalizar_razao(str(v))).isin(
-                razoes_norm
+            pedido_pdv = df_pedido[df_pedido["_pid_comiss"] == parceiro_id].drop(
+                columns=["_pid_comiss"]
             )
-            mask_linha = df_linha[col_razao_linha].apply(lambda v: normalizar_razao(str(v))).isin(
-                razoes_norm
+            linha_pdv = df_linha[df_linha["_pid_comiss"] == parceiro_id].drop(
+                columns=["_pid_comiss"]
             )
-            pedido_pdv = df_pedido[mask_pedido].copy()
-            linha_pdv = df_linha[mask_linha].copy()
             if pedido_pdv.empty and linha_pdv.empty:
                 sem_linhas += 1
                 continue
+
+            for serie in (pedido_pdv[col_razao_pedido], linha_pdv[col_razao_linha]):
+                for bruto in serie.dropna().astype(str).tolist():
+                    n = normalizar_razao(bruto)
+                    if n:
+                        razoes_casadas.add(n)
 
             conteudo_xlsx = gerar_planilha_comissionamento_formatada(pedido_pdv, linha_pdv)
             nome_saida = f"{base_nome}_{_sanitizar_nome(pdv_nome)}.xlsx"
@@ -545,11 +592,23 @@ def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
             rel.arquivo.save(nome_saida, ContentFile(conteudo_xlsx), save=True)
             gerados += 1
 
+        razoes_arquivo: set[str] = set()
+        for bruto in (
+            list(df_pedido[col_razao_pedido].dropna().astype(str))
+            + list(df_linha[col_razao_linha].dropna().astype(str))
+        ):
+            n = normalizar_razao(bruto)
+            if n:
+                razoes_arquivo.add(n)
+        sem_cadastro = sorted(razoes_arquivo - razoes_casadas)
+
         return {
             "pdvs": gerados,
             "sem_linhas": sem_linhas,
             "pdvs_configurados": len(mapa),
             "arquivo": nome,
+            "razoes_sem_cadastro_n": len(sem_cadastro),
+            "razoes_sem_cadastro": sem_cadastro[:30],
         }
     finally:
         if xls is not None:

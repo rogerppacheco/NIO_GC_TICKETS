@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Helpers do formulário Plano de Operação (campanha fixa 21–31/dez)."""
+"""Helpers do formulário Plano de Operação (Dezembro v1 — 01–31)."""
 from __future__ import annotations
 
 from datetime import date
@@ -14,7 +14,28 @@ from openpyxl import Workbook
 from tickets.acesso import eh_gerencia, eh_gestor, parceiros_visiveis, tem_acesso_interno
 from tickets.models import CampanhaFormulario, PlanoOperacaoResposta
 
-SLUG_DEZ_2026 = "operacao-21-31-dez-2026"
+SLUG_DEZ_2026 = "operacao-dez-2026"
+SLUG_DEZ_2026_LEGADO = "operacao-21-31-dez-2026"
+
+CHECKPOINT_LINHAS = (
+    ("vb_01_20", "VB DU 01–20"),
+    ("vb_21_31", "VB DU 21–31"),
+    ("vb_dezembro", "VB DU dezembro"),
+    ("vendedores_21_31", "Vendedores 21–31"),
+)
+CHECKPOINT_COLS = ("compromisso", "realizado", "gap", "reacao")
+
+REFORCO_ITENS = (
+    ("lideranca_presente", "Liderança do parceiro presente"),
+    ("escala_apresentada", "Escala de 21–31 apresentada"),
+    ("campanhas_comunicadas", "Campanhas e valores comunicados"),
+    ("criterios_explicados", "Critérios e pagamento explicados"),
+    ("blitz_apresentadas", "Blitz, localidades e datas apresentadas"),
+    ("reforcos_comunicados", "Reforços decorrentes do checkpoint comunicados"),
+    ("evidencia_registrada", "Foto e/ou lista/print de participantes registrada"),
+)
+
+ACAO_CAMPOS = ("acao", "mecanica", "previsao_vendas", "responsavel")
 
 
 def campanha_ativa() -> CampanhaFormulario | None:
@@ -22,7 +43,9 @@ def campanha_ativa() -> CampanhaFormulario | None:
 
 
 def campanha_por_slug(slug: str = SLUG_DEZ_2026) -> CampanhaFormulario | None:
-    return CampanhaFormulario.objects.filter(slug=slug).first()
+    return CampanhaFormulario.objects.filter(slug=slug).first() or CampanhaFormulario.objects.filter(
+        slug=SLUG_DEZ_2026_LEGADO
+    ).first()
 
 
 def pode_gerir_campanha(user) -> bool:
@@ -55,6 +78,16 @@ def contagens_status(qs: QuerySet) -> dict[str, int]:
     return base
 
 
+def status_cards_visiveis() -> list[tuple[str, str]]:
+    """Status usados na UI v1 (sem Aprovado)."""
+    return [
+        (PlanoOperacaoResposta.Status.RASCUNHO, "Rascunho"),
+        (PlanoOperacaoResposta.Status.ENVIADO, "Enviado"),
+        (PlanoOperacaoResposta.Status.AJUSTAR, "Aprimorar"),
+        (PlanoOperacaoResposta.Status.REENVIADO, "Atualizado"),
+    ]
+
+
 def chave_data(d: date) -> str:
     return d.isoformat()
 
@@ -66,6 +99,64 @@ def _int_ou_zero(valor: Any) -> int:
         return max(0, int(valor))
     except (TypeError, ValueError):
         return 0
+
+
+def _acao_vazia() -> dict[str, str]:
+    return {c: "" for c in ACAO_CAMPOS}
+
+
+def normalizar_acoes(lista: Any, minimo: int = 2) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    if isinstance(lista, list):
+        for item in lista:
+            if not isinstance(item, dict):
+                continue
+            row = {
+                "acao": str(item.get("acao") or "").strip(),
+                "mecanica": str(item.get("mecanica") or "").strip(),
+                "previsao_vendas": str(item.get("previsao_vendas") or "").strip(),
+                "responsavel": str(item.get("responsavel") or "").strip(),
+            }
+            if any(row.values()):
+                out.append(row)
+    while len(out) < minimo:
+        out.append(_acao_vazia())
+    return out
+
+
+def acao_preenchida(row: dict) -> bool:
+    return bool(
+        (row.get("acao") or "").strip()
+        or (row.get("mecanica") or "").strip()
+        or (row.get("previsao_vendas") or "").strip()
+    )
+
+
+def extrair_acoes_post(post, prefixo: str) -> list[dict[str, str]]:
+    indices: set[int] = set()
+    marcador = f"{prefixo}_"
+    for key in post.keys():
+        if not str(key).startswith(marcador):
+            continue
+        resto = str(key)[len(marcador) :]
+        if "_" not in resto:
+            continue
+        idx_str, _campo = resto.split("_", 1)
+        try:
+            indices.add(int(idx_str))
+        except ValueError:
+            continue
+    out: list[dict[str, str]] = []
+    for idx in sorted(indices):
+        row = {
+            "acao": (post.get(f"{prefixo}_{idx}_acao") or "").strip(),
+            "mecanica": (post.get(f"{prefixo}_{idx}_mecanica") or "").strip(),
+            "previsao_vendas": (post.get(f"{prefixo}_{idx}_previsao_vendas") or "").strip(),
+            "responsavel": (post.get(f"{prefixo}_{idx}_responsavel") or "").strip(),
+        }
+        if acao_preenchida(row) or (row.get("responsavel") or "").strip():
+            out.append(row)
+    return out
 
 
 def extrair_grade_post(post, campanha: CampanhaFormulario) -> tuple[dict, dict]:
@@ -82,29 +173,62 @@ def aplicar_campos_parceiro(plano: PlanoOperacaoResposta, post, campanha: Campan
     escala, metas = extrair_grade_post(post, campanha)
     plano.escala_diaria = escala
     plano.metas_vb_du = metas
-    plano.acoes_presenca = (post.get("acoes_presenca") or "").strip()
-    plano.acoes_produtividade = (post.get("acoes_produtividade") or "").strip()
+    plano.acoes_01_20 = extrair_acoes_post(post, "acoes_01_20")
+    plano.acoes_21_31 = extrair_acoes_post(post, "acoes_21_31")
     plano.responsavel_nome = (post.get("responsavel_nome") or "").strip()[:120]
-    plano.responsavel_funcao = (post.get("responsavel_funcao") or "").strip()[:120]
     plano.responsavel_contato = (post.get("responsavel_contato") or "").strip()[:40]
-    plano.responsavel_substituto = (post.get("responsavel_substituto") or "").strip()[:180]
+    # Campos legados deixam de ser exigidos na UI.
+    plano.responsavel_funcao = (post.get("responsavel_funcao") or plano.responsavel_funcao or "").strip()[:120]
+    plano.responsavel_substituto = (
+        post.get("responsavel_substituto") or plano.responsavel_substituto or ""
+    ).strip()[:180]
+    compromisso = (post.get("compromisso_confirmado") or "").strip().lower() in {
+        "1",
+        "on",
+        "true",
+        "yes",
+        "sim",
+    }
+    plano.compromisso_confirmado = compromisso
+    if compromisso and not plano.compromisso_em:
+        plano.compromisso_em = timezone.now()
+    if not compromisso:
+        plano.compromisso_em = None
+
+
+def _grade_tem_valor(mapa: dict | None, dias: list[date]) -> bool:
+    for dia in dias:
+        if int((mapa or {}).get(chave_data(dia), 0) or 0) > 0:
+            return True
+    return False
 
 
 def validar_envio(plano: PlanoOperacaoResposta, campanha: CampanhaFormulario) -> list[str]:
     erros: list[str] = []
-    if not any(int(v or 0) > 0 for v in (plano.escala_diaria or {}).values()):
-        erros.append("Informe quantos vendedores estarão ativos em pelo menos um dia.")
-    if not any(int(v or 0) > 0 for v in (plano.metas_vb_du or {}).values()):
-        erros.append("Informe a meta de VB DU em pelo menos um dia.")
-    if not (plano.acoes_presenca or "").strip():
-        erros.append("Descreva as ações de presença.")
-    if not (plano.acoes_produtividade or "").strip():
-        erros.append("Descreva as ações de produtividade.")
+    dias_a = campanha.datas_01_20()
+    dias_b = campanha.datas_21_31()
+
+    if not _grade_tem_valor(plano.escala_diaria, dias_a):
+        erros.append("Informe vendedores em pelo menos um dia de 01–20.")
+    if not _grade_tem_valor(plano.metas_vb_du, dias_a):
+        erros.append("Informe vendas previstas em pelo menos um dia de 01–20.")
+    if not _grade_tem_valor(plano.escala_diaria, dias_b):
+        erros.append("Informe vendedores em pelo menos um dia de 21–31.")
+    if not _grade_tem_valor(plano.metas_vb_du, dias_b):
+        erros.append("Informe vendas previstas em pelo menos um dia de 21–31.")
+
+    if not any(acao_preenchida(a) for a in (plano.acoes_01_20 or [])):
+        erros.append("Registre ao menos uma ação para 01–20.")
+    if not any(acao_preenchida(a) for a in (plano.acoes_21_31 or [])):
+        erros.append("Registre ao menos uma ação para 21–31.")
+
     if not (plano.responsavel_nome or "").strip():
-        erros.append("Informe o responsável pela execução.")
+        erros.append("Informe o nome do empresário/responsável.")
     if not (plano.responsavel_contato or "").strip():
-        erros.append("Informe o contato do responsável.")
-    # Garante chaves de todas as datas
+        erros.append("Informe o telefone/WhatsApp do responsável.")
+    if not plano.compromisso_confirmado:
+        erros.append("Confirme o compromisso do parceiro.")
+
     for dia in campanha.datas_operacao():
         k = chave_data(dia)
         plano.escala_diaria.setdefault(k, 0)
@@ -117,9 +241,50 @@ def status_apos_envio(plano: PlanoOperacaoResposta) -> str:
         PlanoOperacaoResposta.Status.AJUSTAR,
         PlanoOperacaoResposta.Status.ENVIADO,
         PlanoOperacaoResposta.Status.REENVIADO,
+        PlanoOperacaoResposta.Status.APROVADO,
     }:
         return PlanoOperacaoResposta.Status.REENVIADO
     return PlanoOperacaoResposta.Status.ENVIADO
+
+
+def extrair_checkpoint_post(post) -> dict:
+    out: dict[str, dict[str, str]] = {}
+    for chave, _label in CHECKPOINT_LINHAS:
+        out[chave] = {
+            col: (post.get(f"checkpoint_{chave}_{col}") or "").strip()[:200]
+            for col in CHECKPOINT_COLS
+        }
+    return out
+
+
+def extrair_reforco_post(post) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for chave, _label in REFORCO_ITENS:
+        val = (post.get(f"reforco_{chave}") or "").strip().lower()
+        out[chave] = val if val in {"sim", "nao"} else ""
+    return out
+
+
+def aplicar_campos_equipe(plano: PlanoOperacaoResposta, post) -> None:
+    parecer = (post.get("parecer_especialista") or "").strip()
+    if parecer:
+        plano.parecer_especialista = parecer
+    plano.checkpoint = extrair_checkpoint_post(post)
+    plano.reforco_18_12 = extrair_reforco_post(post)
+
+
+def _achatar_acoes(acoes: list | None) -> str:
+    partes = []
+    for i, a in enumerate(acoes or [], start=1):
+        if not isinstance(a, dict) or not acao_preenchida(a):
+            continue
+        partes.append(
+            f"{i}) {(a.get('acao') or '').strip()} | "
+            f"{(a.get('mecanica') or '').strip()} | "
+            f"prev={(a.get('previsao_vendas') or '').strip()} | "
+            f"resp={(a.get('responsavel') or '').strip()}"
+        )
+    return "\n".join(partes)
 
 
 def exportar_excel(respostas: list[PlanoOperacaoResposta], campanha: CampanhaFormulario) -> HttpResponse:
@@ -132,15 +297,19 @@ def exportar_excel(respostas: list[PlanoOperacaoResposta], campanha: CampanhaFor
         "Parceiro",
         "Status",
         "Responsável",
-        "Função",
         "Contato",
-        "Substituto",
-        "Ações presença",
-        "Ações produtividade",
+        "Compromisso",
+        "Ações 01–20",
+        "Ações 21–31",
         "Parecer especialista",
         "Enviado em",
         "Revisado em",
     ]
+    for chave, label in CHECKPOINT_LINHAS:
+        for col in CHECKPOINT_COLS:
+            headers.append(f"CP {label} · {col}")
+    for chave, label in REFORCO_ITENS:
+        headers.append(f"18/12 · {label}")
     for d in datas:
         headers.append(f"Vend {d.strftime('%d/%m')}")
     for d in datas:
@@ -148,20 +317,27 @@ def exportar_excel(respostas: list[PlanoOperacaoResposta], campanha: CampanhaFor
     ws.append(headers)
 
     for r in respostas:
+        cp = r.checkpoint or {}
+        rf = r.reforco_18_12 or {}
         row = [
             r.parceiro.codigo_pdv,
             r.parceiro.nome,
             r.get_status_display(),
             r.responsavel_nome,
-            r.responsavel_funcao,
             r.responsavel_contato,
-            r.responsavel_substituto,
-            r.acoes_presenca,
-            r.acoes_produtividade,
+            "Sim" if r.compromisso_confirmado else "Não",
+            _achatar_acoes(r.acoes_01_20),
+            _achatar_acoes(r.acoes_21_31),
             r.parecer_especialista,
             timezone.localtime(r.enviado_em).strftime("%d/%m/%Y %H:%M") if r.enviado_em else "",
             timezone.localtime(r.revisado_em).strftime("%d/%m/%Y %H:%M") if r.revisado_em else "",
         ]
+        for chave, _label in CHECKPOINT_LINHAS:
+            bloco = cp.get(chave) or {}
+            for col in CHECKPOINT_COLS:
+                row.append(bloco.get(col, "") if isinstance(bloco, dict) else "")
+        for chave, _label in REFORCO_ITENS:
+            row.append(rf.get(chave, ""))
         for d in datas:
             row.append((r.escala_diaria or {}).get(chave_data(d), 0))
         for d in datas:

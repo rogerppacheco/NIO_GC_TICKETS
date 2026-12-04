@@ -1880,6 +1880,16 @@ def importar_comissionamento_view(request: HttpRequest) -> HttpResponse:
                 f"Comissionamento: {resumo['pdvs']} PDV(s) gerado(s)"
                 f" ({resumo['sem_linhas']} sem linhas / {resumo['pdvs_configurados']} configurados).",
             )
+            sem_cad = resumo.get("razoes_sem_cadastro") or []
+            if sem_cad:
+                n = int(resumo.get("razoes_sem_cadastro_n") or len(sem_cad))
+                amostra = ", ".join(sem_cad[:8])
+                extra = f" (+{n - 8} outras)" if n > 8 else ""
+                messages.warning(
+                    request,
+                    f"{n} razão(ões) na planilha sem PDV cadastrado/casado: {amostra}{extra}. "
+                    "Confira razão social / nome do parceiro ou aliases.",
+                )
             if enviar and resumo["pdvs"]:
                 _flash_resumo(
                     request,
@@ -2012,6 +2022,7 @@ def _render_comissionamento(request, form):
     from .messaging.envio import formatar_mensagem_comissionamento
 
     visiveis = _parceiros(request)
+    visiveis_ids = set(visiveis.values_list("id", flat=True))
     lotes = list(
         _lotes_gerencia(request, LoteImportacao.Tipo.COMISSIONAMENTO).order_by(
             "-criado_em", "-id"
@@ -2040,6 +2051,29 @@ def _render_comissionamento(request, form):
             r.mensagem = msg_formatada
             r.save(update_fields=["mensagem"])
 
+    # PDVs gerados no lote mas fora do escopo atual (ex.: Meus vs carteira do Maxwell).
+    ocultos_escopo: list[str] = []
+    if lote_ativo_id and escopo_gestao(request) != "todos":
+        fora = (
+            RelatorioComissionamento.objects.filter(lote_id=lote_ativo_id)
+            .exclude(parceiro_id__in=visiveis_ids)
+            .select_related("parceiro__especialista")
+            .order_by("pdv_nome")
+        )
+        for r in fora[:20]:
+            esp = ""
+            if r.parceiro and r.parceiro.especialista:
+                esp = (
+                    r.parceiro.especialista.get_full_name()
+                    or r.parceiro.especialista.username
+                ).strip()
+            ocultos_escopo.append(f"{r.pdv_nome}" + (f" ({esp})" if esp else ""))
+
+    mapa_completo = mapa_pdv_razoes()
+    mapa_razoes = {
+        pid: info for pid, info in mapa_completo.items() if pid in visiveis_ids
+    }
+
     return render(
         request,
         "gestao/comissionamento.html",
@@ -2048,7 +2082,8 @@ def _render_comissionamento(request, form):
             "relatorios": relatorios,
             "lotes": lotes,
             "lote_ativo": lote_ativo_id,
-            "mapa_razoes": mapa_pdv_razoes(),
+            "mapa_razoes": mapa_razoes,
+            "ocultos_escopo": ocultos_escopo,
             "pode_importar": _pode_importar(request),
             "pode_enviar": _pode_enviar(request),
             "syncwa_ok": syncwa_configurado(),

@@ -850,7 +850,7 @@ def _enviar_com_anexo(
     email_corpo_html: str = "",
     email_destinos: list[str] | None = None,
 ) -> ResumoEnvio:
-    """Envia documento com texto na legenda; sem arquivo, só texto."""
+    """Envia documento + texto. Legenda do WhatsApp limita ~1024 chars; o restante vai em mensagem de texto."""
     resumo = ResumoEnvio()
     if not syncwa_configurado():
         return ResumoEnvio(erros=1, detalhes=["WhatsApp (Evolution) não configurado."])
@@ -868,11 +868,20 @@ def _enviar_com_anexo(
         return ResumoEnvio(ignorados=1, detalhes=[_msg_sem_destino(user)])
 
     teste = modo_teste_ativo()
-    msg = (mensagem or "").strip() or caption
-    legenda = ((mensagem or "").strip() or caption or "")[:1024]
+    msg = (mensagem or "").strip()
+    caption_curta = (caption or "").strip()
+    if not msg:
+        msg = caption_curta
 
     for dest in lista:
         if arquivo_bytes:
+            # Preferir caption curta na mídia; mensagem longa completa vai em sendText.
+            if caption_curta:
+                legenda = caption_curta[:1024]
+            elif len(msg) <= 1024:
+                legenda = msg
+            else:
+                legenda = (msg[:200].rstrip() + "…") if msg else ""
             result_doc = enviar_documento(
                 dest.jid,
                 conteudo=arquivo_bytes,
@@ -896,6 +905,27 @@ def _enviar_com_anexo(
             else:
                 resumo.erros += 1
                 resumo.detalhes.append(f"ERRO anexo → {dest.nome}: {result_doc.error}")
+                continue
+
+            texto_extra = msg if msg and msg != legenda else ""
+            if not texto_extra:
+                continue
+            result_txt = enviar_texto(dest.jid, texto_extra, instance=inst)
+            _registrar(
+                tipo=tipo,
+                mensagem=texto_extra,
+                destinatario=dest.destinatario,
+                parceiro=parceiro or dest.parceiro,
+                user=user,
+                result=result_txt,
+                modo_teste=teste,
+                destino_nome=dest.nome,
+            )
+            if result_txt.ok:
+                resumo.detalhes.append(f"OK texto → {dest.nome}")
+            else:
+                resumo.erros += 1
+                resumo.detalhes.append(f"ERRO texto → {dest.nome}: {result_txt.error}")
             continue
 
         result_txt = enviar_texto(dest.jid, msg, instance=inst)

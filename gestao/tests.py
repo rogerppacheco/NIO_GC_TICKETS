@@ -2861,7 +2861,8 @@ class EnvioAnexoLegendaTests(TestCase):
             envio_osab=True,
         )
 
-    def test_mensagem_longa_vai_na_legenda_sem_texto_separado(self):
+    def test_mensagem_longa_vai_em_texto_separado_da_legenda(self):
+        """Legenda do WhatsApp corta em ~1024; mensagem completa vai em sendText."""
         from unittest.mock import MagicMock, patch
 
         from gestao.messaging.envio import _enviar_com_anexo
@@ -2870,12 +2871,13 @@ class EnvioAnexoLegendaTests(TestCase):
         fake = MagicMock()
         fake.status_code = 200
         fake.json.return_value = {"key": {"id": "ml-leg"}}
-        msg = "A" * 950
+        msg = "A" * 1500
+        caption = "📁 OSAB curto"
         with patch("gestao.messaging.syncwa.requests.post", return_value=fake) as post:
             resumo = _enviar_com_anexo(
                 tipo=EnvioWhatsApp.Tipo.OSAB,
                 mensagem=msg,
-                caption="📁 OSAB curto",
+                caption=caption,
                 destinos=[self.dest],
                 parceiro=self.pdv,
                 user=self.gestor,
@@ -2884,13 +2886,14 @@ class EnvioAnexoLegendaTests(TestCase):
             )
         self.assertEqual(resumo.enviados, 1)
         self.assertEqual(resumo.erros, 0)
-        self.assertEqual(post.call_count, 1)
-        url = post.call_args.args[0]
-        self.assertIn("/message/sendMedia/", url)
-        self.assertNotIn("/message/sendText/", url)
-        payload = post.call_args.kwargs["json"]
-        self.assertEqual(payload["caption"], msg[:1024])
-        self.assertTrue(payload["caption"].startswith("A" * 100))
+        self.assertEqual(post.call_count, 2)
+        urls = [c.args[0] for c in post.call_args_list]
+        self.assertIn("/message/sendMedia/", urls[0])
+        self.assertIn("/message/sendText/", urls[1])
+        payload_media = post.call_args_list[0].kwargs["json"]
+        self.assertEqual(payload_media["caption"], caption)
+        payload_txt = post.call_args_list[1].kwargs["json"]
+        self.assertEqual(payload_txt["text"], msg)
 
 
 @override_settings(
@@ -4011,12 +4014,21 @@ class ComissionamentoTests(TestCase):
         self.assertIn(self.pdv.id, mapa)
         self.assertEqual(mapa[self.pdv.id]["especialista_nome"], "Ricardo Duarte")
 
-    def test_exige_razoes_configuradas(self):
-        from gestao.models import LoteImportacao
-        from gestao.pipelines.comissionamento import processar_comissionamento
+    def test_mapa_inclui_pdv_sem_razao_usando_nome(self):
+        from gestao.pipelines.comissionamento import mapa_pdv_razoes
 
         self.pdv.razao_social = ""
         self.pdv.save(update_fields=["razao_social"])
+        mapa = mapa_pdv_razoes()
+        self.assertIn(self.pdv.id, mapa)
+        self.assertEqual(mapa[self.pdv.id]["razoes"], ["INOVA MG"])
+
+    def test_exige_pdvs_ativos_para_processar(self):
+        from gestao.models import LoteImportacao
+        from gestao.pipelines.comissionamento import processar_comissionamento
+        from tickets.models import Parceiro
+
+        Parceiro.objects.all().update(ativo=False)
         lote = LoteImportacao.objects.create(
             tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
             arquivo_nome="ciclo.xlsx",
@@ -4024,6 +4036,64 @@ class ComissionamentoTests(TestCase):
         )
         with self.assertRaises(ValueError):
             processar_comissionamento(self._ciclo_xlsx(), "ciclo.xlsx", lote)
+
+    def test_casa_razao_por_prefixo_do_nome_pdv(self):
+        """Planilha com razão longa casa com PDV cadastrado só pelo nome curto (ex.: BARUCH)."""
+        from gestao.models import LoteImportacao, RelatorioComissionamento
+        from gestao.pipelines.comissionamento import processar_comissionamento
+
+        baruch = Parceiro.objects.create(
+            codigo_pdv="77",
+            nome="BARUCH TELECOMUNICACOES",
+            razao_social="",
+        )
+        wb = Workbook()
+        ws_p = wb.active
+        ws_p.title = "PEDIDO"
+        ws_p.append(
+            [
+                "DOCUMENTO DE COMPRAS",
+                "ITEM",
+                "VALOR",
+                "FORNECEDOR",
+                "RAZAO SOCIAL",
+                "CNPJ",
+                "CANAL",
+                "CENTRO",
+                "CICLO",
+            ]
+        )
+        ws_p.append(
+            [
+                "450099",
+                "10",
+                "10,00",
+                "H",
+                "BARUCH TELECOMUNICACOES LTDA",
+                "1",
+                "PAP",
+                "140",
+                "202611",
+            ]
+        )
+        ws_l = wb.create_sheet("LINHA_A_LINHA")
+        ws_l.append(["RAZAO SOCIAL", "SUB_EVENTO", "COMISSAO"])
+        ws_l.append(["BARUCH TELECOMUNICACOES LTDA", "ATIVACAO", "10,00"])
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        buf.name = "baruch.xlsx"
+
+        lote = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="baruch.xlsx",
+            ok=True,
+        )
+        resumo = processar_comissionamento(buf, "baruch.xlsx", lote)
+        self.assertGreaterEqual(resumo["pdvs"], 1)
+        self.assertTrue(
+            RelatorioComissionamento.objects.filter(parceiro=baruch).exists()
+        )
 
     def test_enviar_pdv_usa_relatorio_do_lote_exibido_nao_o_mais_recente(self):
         """Reenvio de ciclo anterior: WhatsApp do card deve usar o relatório exibido, não o NOV mais novo."""

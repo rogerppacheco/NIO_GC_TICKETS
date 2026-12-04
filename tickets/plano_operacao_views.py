@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Portal parceiro + painel equipe do Plano de Operação."""
+"""Portal parceiro + painel equipe do Plano de Operação (v1 dezembro)."""
 from __future__ import annotations
 
 from django.contrib import messages
@@ -13,34 +13,56 @@ from django.views.decorators.http import require_POST
 from tickets.acesso import tem_acesso_interno
 from tickets.models import CampanhaFormulario, PlanoOperacaoResposta
 from tickets.plano_operacao_service import (
+    CHECKPOINT_COLS,
+    CHECKPOINT_LINHAS,
+    REFORCO_ITENS,
+    aplicar_campos_equipe,
     aplicar_campos_parceiro,
     campanha_ativa,
     chave_data,
     contagens_status,
     exportar_excel,
+    normalizar_acoes,
     pode_gerir_campanha,
     qs_respostas_visiveis,
     status_apos_envio,
+    status_cards_visiveis,
     validar_envio,
 )
 from tickets.views import _exigir_contato_portal
 
 
-def _linhas_grade(campanha: CampanhaFormulario, plano: PlanoOperacaoResposta | None) -> list[dict]:
+def _linhas_grade(dias, plano: PlanoOperacaoResposta | None) -> list[dict]:
     escala = (plano.escala_diaria if plano else None) or {}
     metas = (plano.metas_vb_du if plano else None) or {}
     linhas = []
-    for dia in campanha.datas_operacao():
+    for dia in dias:
         k = chave_data(dia)
         linhas.append(
             {
                 "chave": k,
                 "label": dia.strftime("%d/%m/%Y (%a)"),
+                "dia": dia.day,
                 "escala": escala.get(k, ""),
                 "meta": metas.get(k, ""),
             }
         )
     return linhas
+
+
+def _ctx_formulario(campanha, plano, *, parceiro=None, contato=None, modo_preview=False):
+    return {
+        "campanha": campanha,
+        "plano": plano,
+        "parceiro": parceiro,
+        "contato": contato,
+        "linhas_01_20": _linhas_grade(campanha.datas_01_20(), plano),
+        "linhas_21_31": _linhas_grade(campanha.datas_21_31(), plano),
+        "acoes_01_20": normalizar_acoes(getattr(plano, "acoes_01_20", None), minimo=2),
+        "acoes_21_31": normalizar_acoes(getattr(plano, "acoes_21_31", None), minimo=2),
+        "somente_leitura": modo_preview or (plano and not plano.pode_editar_parceiro),
+        "modo_preview": modo_preview,
+    }
 
 
 @login_required
@@ -66,7 +88,7 @@ def plano_operacao_parceiro(request: HttpRequest) -> HttpResponse:
 
     if request.method == "POST":
         if not plano.pode_editar_parceiro:
-            messages.error(request, "Este plano já foi aprovado e não pode ser alterado.")
+            messages.error(request, "Este plano não pode ser alterado no momento.")
             return redirect("plano_operacao_parceiro")
 
         acao = (request.POST.get("acao") or "rascunho").strip()
@@ -83,12 +105,12 @@ def plano_operacao_parceiro(request: HttpRequest) -> HttpResponse:
                 plano.status = status_apos_envio(plano)
                 plano.enviado_em = timezone.now()
                 plano.save()
-                messages.success(request, "Plano enviado para análise do especialista.")
+                messages.success(
+                    request,
+                    "Plano enviado. O especialista fará devolutivas para aprimoramento.",
+                )
                 return redirect("plano_operacao_parceiro")
         else:
-            if plano.status == PlanoOperacaoResposta.Status.APROVADO:
-                messages.error(request, "Plano aprovado.")
-                return redirect("plano_operacao_parceiro")
             if plano.status not in {
                 PlanoOperacaoResposta.Status.ENVIADO,
                 PlanoOperacaoResposta.Status.AJUSTAR,
@@ -104,14 +126,7 @@ def plano_operacao_parceiro(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "tickets/plano_operacao/parceiro_form.html",
-        {
-            "campanha": campanha,
-            "plano": plano,
-            "parceiro": parceiro,
-            "contato": contato,
-            "linhas": _linhas_grade(campanha, plano),
-            "somente_leitura": not plano.pode_editar_parceiro,
-        },
+        _ctx_formulario(campanha, plano, parceiro=parceiro, contato=contato),
     )
 
 
@@ -127,19 +142,13 @@ def plano_operacao_preview(request: HttpRequest) -> HttpResponse:
     plano = PlanoOperacaoResposta(
         campanha=campanha,
         status=PlanoOperacaoResposta.Status.RASCUNHO,
+        acoes_01_20=[],
+        acoes_21_31=[],
     )
     return render(
         request,
         "tickets/plano_operacao/parceiro_form.html",
-        {
-            "campanha": campanha,
-            "plano": plano,
-            "parceiro": None,
-            "contato": None,
-            "linhas": _linhas_grade(campanha, None),
-            "somente_leitura": True,
-            "modo_preview": True,
-        },
+        _ctx_formulario(campanha, plano, modo_preview=True),
     )
 
 
@@ -169,7 +178,7 @@ def plano_operacao_equipe(request: HttpRequest) -> HttpResponse:
 
     status_cards = [
         {"code": code, "label": label, "n": contagens.get(code, 0)}
-        for code, label in PlanoOperacaoResposta.Status.choices
+        for code, label in status_cards_visiveis()
     ]
     return render(
         request,
@@ -186,6 +195,37 @@ def plano_operacao_equipe(request: HttpRequest) -> HttpResponse:
     )
 
 
+def _ctx_detalhe(plano: PlanoOperacaoResposta, pode_revisar: bool) -> dict:
+    checkpoint = plano.checkpoint or {}
+    reforco = plano.reforco_18_12 or {}
+    checkpoint_rows = []
+    for chave, label in CHECKPOINT_LINHAS:
+        bloco = checkpoint.get(chave) if isinstance(checkpoint.get(chave), dict) else {}
+        checkpoint_rows.append(
+            {
+                "chave": chave,
+                "label": label,
+                "valores": {col: (bloco or {}).get(col, "") for col in CHECKPOINT_COLS},
+            }
+        )
+    reforco_itens = [
+        {"chave": chave, "label": label, "valor": reforco.get(chave, "")}
+        for chave, label in REFORCO_ITENS
+    ]
+    return {
+        "plano": plano,
+        "campanha": plano.campanha,
+        "linhas_01_20": _linhas_grade(plano.campanha.datas_01_20(), plano),
+        "linhas_21_31": _linhas_grade(plano.campanha.datas_21_31(), plano),
+        "acoes_01_20": normalizar_acoes(plano.acoes_01_20, minimo=0),
+        "acoes_21_31": normalizar_acoes(plano.acoes_21_31, minimo=0),
+        "checkpoint_rows": checkpoint_rows,
+        "checkpoint_cols": CHECKPOINT_COLS,
+        "reforco_itens": reforco_itens,
+        "pode_revisar": pode_revisar,
+    }
+
+
 @login_required
 def plano_operacao_detalhe(request: HttpRequest, pk: int) -> HttpResponse:
     if not tem_acesso_interno(request.user):
@@ -194,20 +234,17 @@ def plano_operacao_detalhe(request: HttpRequest, pk: int) -> HttpResponse:
         qs_respostas_visiveis(request.user),
         pk=pk,
     )
+    pode_revisar = plano.status in {
+        PlanoOperacaoResposta.Status.ENVIADO,
+        PlanoOperacaoResposta.Status.REENVIADO,
+        PlanoOperacaoResposta.Status.AJUSTAR,
+        PlanoOperacaoResposta.Status.RASCUNHO,
+        PlanoOperacaoResposta.Status.APROVADO,
+    }
     return render(
         request,
         "tickets/plano_operacao/equipe_detalhe.html",
-        {
-            "plano": plano,
-            "campanha": plano.campanha,
-            "linhas": _linhas_grade(plano.campanha, plano),
-            "pode_revisar": plano.status
-            in {
-                PlanoOperacaoResposta.Status.ENVIADO,
-                PlanoOperacaoResposta.Status.REENVIADO,
-                PlanoOperacaoResposta.Status.AJUSTAR,
-            },
-        },
+        _ctx_detalhe(plano, pode_revisar),
     )
 
 
@@ -218,46 +255,34 @@ def plano_operacao_revisar(request: HttpRequest, pk: int) -> HttpResponse:
         raise Http404()
     plano = get_object_or_404(qs_respostas_visiveis(request.user), pk=pk)
     acao = (request.POST.get("acao") or "").strip()
-    parecer = (request.POST.get("parecer_especialista") or "").strip()
 
-    if plano.status == PlanoOperacaoResposta.Status.APROVADO:
-        messages.error(request, "Plano já aprovado.")
-        return redirect("plano_operacao_detalhe", pk=pk)
+    aplicar_campos_equipe(plano, request.POST)
+    plano.revisado_por = request.user
+    plano.revisado_em = timezone.now()
 
-    if acao == "aprovar":
-        plano.status = PlanoOperacaoResposta.Status.APROVADO
-        if parecer:
-            plano.parecer_especialista = parecer
-        plano.revisado_por = request.user
-        plano.revisado_em = timezone.now()
-        plano.save(
-            update_fields=[
-                "status",
-                "parecer_especialista",
-                "revisado_por",
-                "revisado_em",
-                "atualizado_em",
-            ]
-        )
-        messages.success(request, f"Plano de {plano.parceiro.nome} aprovado.")
+    if acao == "devolutiva":
+        if not (plano.parecer_especialista or "").strip():
+            messages.error(request, "Informe a devolutiva para o parceiro.")
+            return redirect("plano_operacao_detalhe", pk=pk)
+        # Mantém status atual se já enviado/reenviado; não trava edição.
+        if plano.status == PlanoOperacaoResposta.Status.RASCUNHO:
+            plano.status = PlanoOperacaoResposta.Status.ENVIADO
+        elif plano.status == PlanoOperacaoResposta.Status.APROVADO:
+            plano.status = PlanoOperacaoResposta.Status.REENVIADO
+        plano.save()
+        messages.success(request, f"Devolutiva registrada para {plano.parceiro.nome}.")
     elif acao == "ajustar":
-        if not parecer:
-            messages.error(request, "Informe o parecer com os pontos a ajustar.")
+        if not (plano.parecer_especialista or "").strip():
+            messages.error(request, "Informe o parecer com os pontos a aprimorar.")
             return redirect("plano_operacao_detalhe", pk=pk)
         plano.status = PlanoOperacaoResposta.Status.AJUSTAR
-        plano.parecer_especialista = parecer
-        plano.revisado_por = request.user
-        plano.revisado_em = timezone.now()
-        plano.save(
-            update_fields=[
-                "status",
-                "parecer_especialista",
-                "revisado_por",
-                "revisado_em",
-                "atualizado_em",
-            ]
+        plano.save()
+        messages.success(
+            request, f"Solicitado aprimoramento ao plano de {plano.parceiro.nome}."
         )
-        messages.success(request, f"Solicitado ajuste ao plano de {plano.parceiro.nome}.")
+    elif acao == "salvar_checkpoint":
+        plano.save()
+        messages.success(request, "Checkpoint e reforço 18/12 salvos.")
     else:
         messages.error(request, "Ação inválida.")
     return redirect("plano_operacao_detalhe", pk=pk)

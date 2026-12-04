@@ -1730,7 +1730,7 @@ class BkoAvaliacaoParceiro(models.Model):
 
 
 class CampanhaFormulario(models.Model):
-    """Campanha de formulário fixo (ex.: plano de operação 21–31/dez)."""
+    """Campanha de formulário fixo (ex.: plano de operação dezembro)."""
 
     titulo = models.CharField(max_length=180)
     slug = models.SlugField(max_length=80, unique=True)
@@ -1760,14 +1760,23 @@ class CampanhaFormulario(models.Model):
             atual += timedelta(days=1)
         return dias
 
+    def datas_periodo(self, inicio_dia: int, fim_dia: int) -> list:
+        return [d for d in self.datas_operacao() if inicio_dia <= d.day <= fim_dia]
+
+    def datas_01_20(self) -> list:
+        return self.datas_periodo(1, 20)
+
+    def datas_21_31(self) -> list:
+        return self.datas_periodo(21, 31)
+
 
 class PlanoOperacaoResposta(models.Model):
     class Status(models.TextChoices):
         RASCUNHO = "rascunho", "Rascunho"
         ENVIADO = "enviado", "Enviado"
-        AJUSTAR = "ajustar", "Ajustar"
-        REENVIADO = "reenviado", "Reenviado"
-        APROVADO = "aprovado", "Aprovado"
+        AJUSTAR = "ajustar", "Aprimorar"
+        REENVIADO = "reenviado", "Atualizado"
+        APROVADO = "aprovado", "Aprovado"  # legado; UI v1 não usa
 
     campanha = models.ForeignKey(
         CampanhaFormulario,
@@ -1801,13 +1810,20 @@ class PlanoOperacaoResposta(models.Model):
     )
     escala_diaria = models.JSONField(default=dict, blank=True)
     metas_vb_du = models.JSONField(default=dict, blank=True)
+    # Legado v0 (texto livre); v1 usa acoes_01_20 / acoes_21_31.
     acoes_presenca = models.TextField(blank=True)
     acoes_produtividade = models.TextField(blank=True)
+    acoes_01_20 = models.JSONField(default=list, blank=True)
+    acoes_21_31 = models.JSONField(default=list, blank=True)
     responsavel_nome = models.CharField(max_length=120, blank=True)
     responsavel_funcao = models.CharField(max_length=120, blank=True)
     responsavel_contato = models.CharField(max_length=40, blank=True)
     responsavel_substituto = models.CharField(max_length=180, blank=True)
+    compromisso_confirmado = models.BooleanField(default=False)
+    compromisso_em = models.DateTimeField(null=True, blank=True)
     parecer_especialista = models.TextField(blank=True)
+    checkpoint = models.JSONField(default=dict, blank=True)
+    reforco_18_12 = models.JSONField(default=dict, blank=True)
     revisado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -1836,7 +1852,8 @@ class PlanoOperacaoResposta(models.Model):
 
     @property
     def pode_editar_parceiro(self) -> bool:
-        return self.status != self.Status.APROVADO
+        # v1: sem aprovação formal — parceiro pode atualizar enquanto a campanha existir.
+        return True
 
 
 from tickets.consultas.vtal_models import (  # noqa: E402, F401

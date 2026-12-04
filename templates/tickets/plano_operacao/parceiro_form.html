@@ -8,7 +8,7 @@
       <p>Prévia do formulário que o parceiro preenche no portal. Campos abaixo estão em somente leitura.</p>
       <p class="help"><span class="pill">Prévia equipe</span></p>
     {% else %}
-      <p>Preencha o plano do PDV {{ parceiro.codigo_pdv }} — {{ parceiro.nome }}. O especialista vai analisar e pode pedir ajuste ou aprovar.</p>
+      <p>Organize o plano de dezembro já em curso do PDV {{ parceiro.codigo_pdv }} — {{ parceiro.nome }}.</p>
       <p class="help">Status:
         <span class="pill {{ plano.status }}">{{ plano.get_status_display }}</span>
         {% if plano.enviado_em %} · Enviado em {{ plano.enviado_em|date:"d/m/Y H:i" }}{% endif %}
@@ -25,7 +25,14 @@
 {% if not modo_preview and plano.status == "ajustar" and plano.parecer_especialista %}
 <div class="panel" style="margin-bottom:1rem;border-left:4px solid #c2410c">
   <div class="panel-b">
-    <strong>Parecer do especialista — ajuste necessário</strong>
+    <strong>Devolutiva do especialista — aprimorar</strong>
+    <p style="white-space:pre-wrap;margin:0.5rem 0 0">{{ plano.parecer_especialista }}</p>
+  </div>
+</div>
+{% elif not modo_preview and plano.parecer_especialista %}
+<div class="panel" style="margin-bottom:1rem;border-left:4px solid #1d4ed8">
+  <div class="panel-b">
+    <strong>Devolutiva do especialista</strong>
     <p style="white-space:pre-wrap;margin:0.5rem 0 0">{{ plano.parecer_especialista }}</p>
   </div>
 </div>
@@ -38,58 +45,142 @@
 {% if modo_preview %}
 <div class="panel">
 {% else %}
-<form method="post" class="panel">
+<form method="post" class="panel" id="form-plano-operacao">
   {% csrf_token %}
 {% endif %}
-  <div class="panel-h"><h2>1 e 2 · Escala e meta diária ({{ campanha.data_inicio|date:"d/m" }}–{{ campanha.data_fim|date:"d/m/Y" }})</h2></div>
-  <div class="panel-b" style="overflow-x:auto">
-    <p class="help">Informe vendedores ativos e meta de VB DU por dia — sem usar só média do período.</p>
-    <table class="table" style="width:100%;min-width:480px">
-      <thead>
-        <tr><th>Data</th><th>Vendedores ativos</th><th>Meta VB DU</th></tr>
-      </thead>
-      <tbody>
-        {% for L in linhas %}
-        <tr>
-          <td>{{ L.label }}</td>
-          <td>
-            <input type="number" min="0" name="escala_{{ L.chave }}" value="{{ L.escala }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem">
-          </td>
-          <td>
-            <input type="number" min="0" name="meta_{{ L.chave }}" value="{{ L.meta }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem">
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
 
-  <div class="panel-h"><h2>3 · Ações de presença</h2></div>
-  <div class="panel-b">
-    <p class="help">Mecânica executável: público, regra, valor, período, critério e data de pagamento (quando houver incentivo).</p>
-    <textarea name="acoes_presenca" rows="5" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="{% if modo_preview %}Ex.: campanha de assiduidade, valor, critério e data de pagamento…{% endif %}">{{ plano.acoes_presenca }}</textarea>
-  </div>
-
-  <div class="panel-h"><h2>4 · Ações de produtividade</h2></div>
-  <div class="panel-b">
-    <p class="help">Para cada ação: o quê, onde, quando, como, equipe envolvida e responsável.</p>
-    <textarea name="acoes_produtividade" rows="5" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="{% if modo_preview %}Ex.: blitz em localidade, data, equipe e responsável…{% endif %}">{{ plano.acoes_produtividade }}</textarea>
-  </div>
-
-  <div class="panel-h"><h2>5 · Responsável pela execução</h2></div>
+  <div class="panel-h"><h2>Identificação</h2></div>
   <div class="panel-b" style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem">
-    <label>Nome
-      <input type="text" name="responsavel_nome" class="inp" value="{{ plano.responsavel_nome }}" {% if somente_leitura %}readonly{% endif %}>
+    <div>
+      <span class="help">Parceiro</span>
+      <p style="margin:0.2rem 0 0"><strong>{% if parceiro %}{{ parceiro.nome }}{% else %}—{% endif %}</strong></p>
+    </div>
+    <div>
+      <span class="help">Data</span>
+      <p style="margin:0.2rem 0 0">{% now "d/m/Y" %}</p>
+    </div>
+  </div>
+
+  <div class="panel-h"><h2>1. Vendedores e vendas previstos</h2></div>
+  <div class="panel-b">
+    <p class="help">Preencha a previsão diária de vendedores em campo e vendas (VB DU).</p>
+
+    <h3 style="margin:1rem 0 0.5rem;font-size:1rem">01–20 · Aceleração</h3>
+    <div style="overflow-x:auto">
+      <table class="table" style="width:100%;min-width:480px">
+        <thead>
+          <tr><th>Data</th><th>Vendedores</th><th>Vendas (VB DU)</th></tr>
+        </thead>
+        <tbody>
+          {% for L in linhas_01_20 %}
+          <tr>
+            <td>{{ L.label }}</td>
+            <td><input type="number" min="0" name="escala_{{ L.chave }}" value="{{ L.escala }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem"></td>
+            <td><input type="number" min="0" name="meta_{{ L.chave }}" value="{{ L.meta }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h3 style="margin:1.25rem 0 0.5rem;font-size:1rem">21–31 · Sustentação / recuperação</h3>
+    <div style="overflow-x:auto">
+      <table class="table" style="width:100%;min-width:480px">
+        <thead>
+          <tr><th>Data</th><th>Vendedores</th><th>Vendas (VB DU)</th></tr>
+        </thead>
+        <tbody>
+          {% for L in linhas_21_31 %}
+          <tr>
+            <td>{{ L.label }}</td>
+            <td><input type="number" min="0" name="escala_{{ L.chave }}" value="{{ L.escala }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem"></td>
+            <td><input type="number" min="0" name="meta_{{ L.chave }}" value="{{ L.meta }}" class="inp" {% if somente_leitura %}readonly{% endif %} style="width:6rem"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel-h"><h2>2. Ações para garantir presença e produtividade</h2></div>
+  <div class="panel-b">
+    <p class="help">
+      Registre as principais ações. Descreva a mecânica com valor do incentivo (quando houver) e a localidade exata.
+      As linhas de exemplo no Word são só referência — substitua pelas ações reais.
+    </p>
+
+    <h3 style="margin:1rem 0 0.5rem;font-size:1rem">01–20 · Aceleração</h3>
+    <div style="overflow-x:auto">
+      <table class="table" style="width:100%;min-width:720px" id="tabela-acoes-01-20">
+        <thead>
+          <tr>
+            <th>Ação e objetivo</th>
+            <th>Mecânica / local / período</th>
+            <th>Previsão de vendas</th>
+            <th>Responsável</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in acoes_01_20 %}
+          <tr>
+            <td><input type="text" name="acoes_01_20_{{ forloop.counter0 }}_acao" value="{{ a.acao }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: Viagem BTU para elevar produção"></td>
+            <td><textarea name="acoes_01_20_{{ forloop.counter0 }}_mecanica" rows="2" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: 4 vendedores em Montes Claros, dias 14 e 17/12">{{ a.mecanica }}</textarea></td>
+            <td><input type="text" name="acoes_01_20_{{ forloop.counter0 }}_previsao_vendas" value="{{ a.previsao_vendas }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: 32 vendas no período"></td>
+            <td><input type="text" name="acoes_01_20_{{ forloop.counter0 }}_responsavel" value="{{ a.responsavel }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Nome"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if not somente_leitura %}
+    <button type="button" class="btn btn-secondary" style="margin-top:0.5rem" data-add-acao="acoes_01_20" data-table="tabela-acoes-01-20">+ Linha 01–20</button>
+    {% endif %}
+
+    <h3 style="margin:1.25rem 0 0.5rem;font-size:1rem">21–31 · Sustentação / recuperação</h3>
+    <div style="overflow-x:auto">
+      <table class="table" style="width:100%;min-width:720px" id="tabela-acoes-21-31">
+        <thead>
+          <tr>
+            <th>Ação e objetivo</th>
+            <th>Mecânica / local / período</th>
+            <th>Previsão de vendas</th>
+            <th>Responsável</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in acoes_21_31 %}
+          <tr>
+            <td><input type="text" name="acoes_21_31_{{ forloop.counter0 }}_acao" value="{{ a.acao }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: Campanha de presença + produção"></td>
+            <td><textarea name="acoes_21_31_{{ forloop.counter0 }}_mecanica" rows="2" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: R$ 100 para quem cumprir escala 21–31 e entregar 5 vendas">{{ a.mecanica }}</textarea></td>
+            <td><input type="text" name="acoes_21_31_{{ forloop.counter0 }}_previsao_vendas" value="{{ a.previsao_vendas }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Ex.: 25 vendas no período"></td>
+            <td><input type="text" name="acoes_21_31_{{ forloop.counter0 }}_responsavel" value="{{ a.responsavel }}" class="inp" {% if somente_leitura %}readonly{% endif %} placeholder="Nome"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if not somente_leitura %}
+    <button type="button" class="btn btn-secondary" style="margin-top:0.5rem" data-add-acao="acoes_21_31" data-table="tabela-acoes-21-31">+ Linha 21–31</button>
+    {% endif %}
+  </div>
+
+  <div class="panel-h"><h2>3. Compromisso do parceiro</h2></div>
+  <div class="panel-b">
+    <p class="help" style="margin-bottom:0.75rem">
+      Confirmo que as informações representam o plano de dezembro em execução e me comprometo a acompanhar a trajetória do mês e aprimorar as ações quando necessário.
+    </p>
+    <label style="display:flex;gap:0.5rem;align-items:flex-start;margin-bottom:0.85rem">
+      <input type="checkbox" name="compromisso_confirmado" value="1" {% if plano.compromisso_confirmado %}checked{% endif %} {% if somente_leitura %}disabled{% endif %} style="margin-top:0.2rem">
+      <span>Li e confirmo o compromisso acima.</span>
     </label>
-    <label>Função
-      <input type="text" name="responsavel_funcao" class="inp" value="{{ plano.responsavel_funcao }}" {% if somente_leitura %}readonly{% endif %}>
-    </label>
-    <label>Contato (WhatsApp)
-      <input type="text" name="responsavel_contato" class="inp" value="{{ plano.responsavel_contato }}" {% if somente_leitura %}readonly{% endif %}>
-    </label>
-    <label>Substituto (nome + contato)
-      <input type="text" name="responsavel_substituto" class="inp" value="{{ plano.responsavel_substituto }}" {% if somente_leitura %}readonly{% endif %}>
-    </label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem">
+      <label>Nome do empresário/responsável
+        <input type="text" name="responsavel_nome" class="inp" value="{{ plano.responsavel_nome }}" {% if somente_leitura %}readonly{% endif %}>
+      </label>
+      <label>Telefone / WhatsApp
+        <input type="text" name="responsavel_contato" class="inp" value="{{ plano.responsavel_contato }}" {% if somente_leitura %}readonly{% endif %}>
+      </label>
+    </div>
   </div>
 
   {% if modo_preview %}
@@ -98,11 +189,33 @@
   {% elif not somente_leitura %}
   <div class="form-actions" style="padding:1rem;display:flex;gap:0.75rem;flex-wrap:wrap">
     <button class="btn btn-secondary" type="submit" name="acao" value="rascunho">Salvar rascunho</button>
-    <button class="btn btn-primary" type="submit" name="acao" value="enviar">Enviar para análise</button>
+    <button class="btn btn-primary" type="submit" name="acao" value="enviar">Enviar plano</button>
   </div>
 </form>
+<script>
+(function () {
+  function addRow(prefix, tableId) {
+    var table = document.getElementById(tableId);
+    if (!table) return;
+    var tbody = table.querySelector("tbody");
+    var idx = tbody.querySelectorAll("tr").length;
+    var tr = document.createElement("tr");
+    tr.innerHTML =
+      '<td><input type="text" name="' + prefix + '_' + idx + '_acao" class="inp"></td>' +
+      '<td><textarea name="' + prefix + '_' + idx + '_mecanica" rows="2" class="inp"></textarea></td>' +
+      '<td><input type="text" name="' + prefix + '_' + idx + '_previsao_vendas" class="inp"></td>' +
+      '<td><input type="text" name="' + prefix + '_' + idx + '_responsavel" class="inp"></td>';
+    tbody.appendChild(tr);
+  }
+  document.querySelectorAll("[data-add-acao]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      addRow(btn.getAttribute("data-add-acao"), btn.getAttribute("data-table"));
+    });
+  });
+})();
+</script>
   {% else %}
-  <p class="help" style="padding:1rem">Plano aprovado — somente leitura.</p>
+  <p class="help" style="padding:1rem">Formulário em somente leitura.</p>
 </form>
   {% endif %}
 {% endblock %}

@@ -1,13 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Testes do formulário Plano de Operação 21–31/dez."""
+"""Testes do formulário Plano de Operação Dezembro v1 (01–31)."""
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from tickets.models import (
     CampanhaFormulario,
+    Comunicado,
+    ComunicadoLeitura,
+    ContaAcesso,
     ContatoParceiro,
     Parceiro,
     PerfilStaff,
@@ -51,6 +55,15 @@ class PlanoOperacaoTests(TestCase):
         )
         self.pdv.usuario = self.pdv_user
         self.pdv.save(update_fields=["usuario"])
+        ContaAcesso.objects.get_or_create(
+            user=self.pdv_user, defaults={"must_change_password": False}
+        )
+        for com in Comunicado.objects.filter(ativo=True):
+            ComunicadoLeitura.objects.get_or_create(
+                comunicado=com,
+                usuario=self.pdv_user,
+                defaults={"entendeu": True, "lido_em": timezone.now()},
+            )
 
         self.pdv_fora = Parceiro.objects.create(
             codigo_pdv="PO999", nome="PDV Fora", especialista=self.spec_outro
@@ -64,12 +77,17 @@ class PlanoOperacaoTests(TestCase):
 
     def _payload_completo(self, **extra):
         data = {
-            "acoes_presenca": "Campanha de assiduidade R$50/dia, pagamento 05/01.",
-            "acoes_produtividade": "Blitz no Centro 22/12 com 4 vendedores; responsável João.",
+            "acoes_01_20_0_acao": "Viagem BTU",
+            "acoes_01_20_0_mecanica": "4 vendedores em Montes Claros, 14 e 17/12",
+            "acoes_01_20_0_previsao_vendas": "32",
+            "acoes_01_20_0_responsavel": "João",
+            "acoes_21_31_0_acao": "Campanha presença",
+            "acoes_21_31_0_mecanica": "R$100 por 100% escala e 5 vendas",
+            "acoes_21_31_0_previsao_vendas": "25",
+            "acoes_21_31_0_responsavel": "Maria",
             "responsavel_nome": "Maria Silva",
-            "responsavel_funcao": "Empresária",
             "responsavel_contato": "31999990000",
-            "responsavel_substituto": "José — 31988880000",
+            "compromisso_confirmado": "1",
             "acao": "enviar",
         }
         for dia in self.campanha.datas_operacao():
@@ -81,9 +99,12 @@ class PlanoOperacaoTests(TestCase):
 
     def test_seed_campanha_dezembro(self):
         self.assertTrue(self.campanha.ativo)
-        self.assertEqual(self.campanha.data_inicio.day, 21)
+        self.assertEqual(self.campanha.data_inicio.day, 1)
+        self.assertEqual(self.campanha.data_inicio.month, 12)
         self.assertEqual(self.campanha.data_fim.day, 31)
-        self.assertEqual(len(self.campanha.datas_operacao()), 11)
+        self.assertEqual(len(self.campanha.datas_operacao()), 31)
+        self.assertEqual(len(self.campanha.datas_01_20()), 20)
+        self.assertEqual(len(self.campanha.datas_21_31()), 11)
 
     def test_card_parceiro_quando_ativa(self):
         self._login_pdv()
@@ -116,9 +137,9 @@ class PlanoOperacaoTests(TestCase):
         r = self.client.get(reverse("plano_operacao_preview"))
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Prévia do formulário")
-        self.assertContains(r, "1 e 2 · Escala e meta diária")
-        self.assertContains(r, "Ações de presença")
-        self.assertContains(r, "Responsável pela execução")
+        self.assertContains(r, "01–20 · Aceleração")
+        self.assertContains(r, "21–31 · Sustentação")
+        self.assertContains(r, "Compromisso do parceiro")
 
     def test_parceiro_envia_e_reenvia_mesmo_registro(self):
         self._login_pdv()
@@ -131,6 +152,10 @@ class PlanoOperacaoTests(TestCase):
         plano = planos.get()
         self.assertEqual(plano.status, PlanoOperacaoResposta.Status.ENVIADO)
         self.assertEqual(plano.responsavel_nome, "Maria Silva")
+        self.assertTrue(plano.compromisso_confirmado)
+        self.assertEqual(len(plano.acoes_01_20), 1)
+        self.assertEqual(plano.acoes_01_20[0]["acao"], "Viagem BTU")
+        self.assertEqual(plano.acoes_21_31[0]["acao"], "Campanha presença")
 
         r2 = self.client.post(
             reverse("plano_operacao_parceiro"),
@@ -153,9 +178,11 @@ class PlanoOperacaoTests(TestCase):
         self._login_pdv()
         r = self.client.get(reverse("plano_operacao_parceiro"))
         self.assertEqual(r.status_code, 302)
-        self.assertIn("/abrir/inicio/", r["Location"])
+        self.assertTrue(
+            "/abrir/inicio/" in r["Location"] or reverse("portal_parceiro") in r["Location"]
+        )
 
-    def test_especialista_ajusta_e_aprova(self):
+    def test_especialista_devolutiva_e_aprimorar_sem_travar(self):
         self._login_pdv()
         self.client.post(reverse("plano_operacao_parceiro"), self._payload_completo())
         plano = PlanoOperacaoResposta.objects.get(parceiro=self.pdv)
@@ -163,7 +190,10 @@ class PlanoOperacaoTests(TestCase):
         self.client.force_login(self.spec)
         r = self.client.post(
             reverse("plano_operacao_revisar", args=[plano.pk]),
-            {"acao": "ajustar", "parecer_especialista": "Detalhe a blitz com localidade."},
+            {
+                "acao": "ajustar",
+                "parecer_especialista": "Detalhe a blitz com localidade.",
+            },
         )
         self.assertEqual(r.status_code, 302)
         plano.refresh_from_db()
@@ -177,21 +207,54 @@ class PlanoOperacaoTests(TestCase):
         self.client.force_login(self.spec)
         r2 = self.client.post(
             reverse("plano_operacao_revisar", args=[plano.pk]),
-            {"acao": "aprovar", "parecer_especialista": "Ok."},
+            {"acao": "devolutiva", "parecer_especialista": "Plano coerente, seguir."},
         )
         self.assertEqual(r2.status_code, 302)
         plano.refresh_from_db()
-        self.assertEqual(plano.status, PlanoOperacaoResposta.Status.APROVADO)
+        self.assertEqual(plano.status, PlanoOperacaoResposta.Status.REENVIADO)
+        self.assertIn("Plano coerente", plano.parecer_especialista)
 
+        # v1: sem trava — parceiro ainda edita após devolutiva
         self._login_pdv()
         r3 = self.client.post(
             reverse("plano_operacao_parceiro"),
-            self._payload_completo(responsavel_nome="Hack"),
+            self._payload_completo(responsavel_nome="Maria Editavel"),
         )
         self.assertEqual(r3.status_code, 302)
         plano.refresh_from_db()
-        self.assertEqual(plano.responsavel_nome, "Maria Silva")
-        self.assertEqual(plano.status, PlanoOperacaoResposta.Status.APROVADO)
+        self.assertEqual(plano.responsavel_nome, "Maria Editavel")
+
+    def test_checkpoint_e_reforco_18_12(self):
+        self._login_pdv()
+        self.client.post(reverse("plano_operacao_parceiro"), self._payload_completo())
+        plano = PlanoOperacaoResposta.objects.get(parceiro=self.pdv)
+
+        self.client.force_login(self.spec)
+        r = self.client.post(
+            reverse("plano_operacao_revisar", args=[plano.pk]),
+            {
+                "acao": "salvar_checkpoint",
+                "parecer_especialista": "Checkpoint ok",
+                "checkpoint_vb_01_20_compromisso": "100",
+                "checkpoint_vb_01_20_realizado": "80",
+                "checkpoint_vb_01_20_gap": "20",
+                "checkpoint_vb_01_20_reacao": "Blitz extra 22/12",
+                "reforco_lideranca_presente": "sim",
+                "reforco_escala_apresentada": "nao",
+            },
+        )
+        self.assertEqual(r.status_code, 302)
+        plano.refresh_from_db()
+        self.assertEqual(plano.checkpoint["vb_01_20"]["compromisso"], "100")
+        self.assertEqual(plano.checkpoint["vb_01_20"]["reacao"], "Blitz extra 22/12")
+        self.assertEqual(plano.reforco_18_12["lideranca_presente"], "sim")
+        self.assertEqual(plano.reforco_18_12["escala_apresentada"], "nao")
+
+        detalhe = self.client.get(reverse("plano_operacao_detalhe", args=[plano.pk]))
+        self.assertEqual(detalhe.status_code, 200)
+        self.assertContains(detalhe, "Checkpoint pré-21–31")
+        self.assertContains(detalhe, "Reforço com a equipe")
+        self.assertContains(detalhe, "100")
 
     def test_especialista_nao_ve_pdv_fora_da_carteira(self):
         plano = PlanoOperacaoResposta.objects.create(
@@ -215,6 +278,8 @@ class PlanoOperacaoTests(TestCase):
             responsavel_nome="Maria",
             escala_diaria={chave_data(self.campanha.data_inicio): 2},
             metas_vb_du={chave_data(self.campanha.data_inicio): 4},
+            acoes_01_20=[{"acao": "A", "mecanica": "B", "previsao_vendas": "1", "responsavel": "R"}],
+            compromisso_confirmado=True,
         )
         self.client.force_login(self.gestor)
         r = self.client.get(reverse("plano_operacao_export"))

@@ -42,8 +42,8 @@
   <a class="consulta-card" href="{% url 'plano_operacao_equipe' %}">
     <span class="consulta-ico">📅</span>
     <h2>Planos de operação</h2>
-    <p>Respostas dos PDVs, aprovação/ajuste e exportação.</p>
-    <span class="consulta-tag">21–31/dez</span>
+    <p>Planos dos PDVs, devolutivas, checkpoint pré-21–31 e exportação.</p>
+    <span class="consulta-tag">Dezembro 01–31</span>
   </a>
   {% else %}
   <a class="consulta-card" href="{% if portal_parceiro and portal_contato %}{% url 'rota_portal' %}{% else %}{% url 'portal_contato' %}?next=rota{% endif %}">
@@ -68,7 +68,7 @@
   <a class="consulta-card" href="{% if portal_parceiro and portal_contato %}{% url 'plano_operacao_parceiro' %}{% else %}{% url 'portal_contato' %}?next=plano{% endif %}">
     <span class="consulta-ico">📅</span>
     <h2>Plano de operação</h2>
-    <p>Preencha escala, metas e ações de 21 a 31/dez para análise do especialista.</p>
+    <p>Organize o plano de dezembro (01–20 e 21–31): escala, vendas e ações principais.</p>
     <span class="consulta-tag">Campanha ativa</span>
   </a>
   {% endif %}

@@ -9,46 +9,105 @@
   <a class="btn btn-secondary" href="{% url 'plano_operacao_equipe' %}">← Lista</a>
 </div>
 
+<div class="panel" style="margin-bottom:1rem;background:#f8fafc">
+  <div class="panel-b" style="font-size:0.875rem">
+    <strong>Como desafiar o plano:</strong>
+    coerência entre vendedores e vendas · suficiência das ações 01–20 vs 21–31 · especificidade (valor, localidade, período) · responsável com telefone.
+    Não há aprovação formal — use devolutiva e cobrance de reação quando a trajetória exigir.
+  </div>
+</div>
+
 <div class="panel" style="margin-bottom:1rem">
-  <div class="panel-h"><h2>Escala e metas</h2></div>
+  <div class="panel-h"><h2>01–20 · Escala e metas (aceleração)</h2></div>
   <div class="panel-b" style="overflow-x:auto">
     <table class="table" style="width:100%;min-width:420px">
-      <thead><tr><th>Data</th><th>Vendedores</th><th>Meta VB DU</th></tr></thead>
+      <thead><tr><th>Data</th><th>Vendedores</th><th>Vendas VB DU</th></tr></thead>
       <tbody>
-        {% for L in linhas %}
-        <tr>
-          <td>{{ L.label }}</td>
-          <td>{{ L.escala|default:"0" }}</td>
-          <td>{{ L.meta|default:"0" }}</td>
-        </tr>
+        {% for L in linhas_01_20 %}
+        <tr><td>{{ L.label }}</td><td>{{ L.escala|default:"0" }}</td><td>{{ L.meta|default:"0" }}</td></tr>
+        {% empty %}
+        <tr><td colspan="3" class="help">Sem dias neste bloco.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
 
-<div class="grid-2" style="gap:1rem;margin-bottom:1rem">
-  <div class="panel">
-    <div class="panel-h"><h2>Ações de presença</h2></div>
-    <div class="panel-b"><p style="white-space:pre-wrap;margin:0">{{ plano.acoes_presenca|default:"—" }}</p></div>
-  </div>
-  <div class="panel">
-    <div class="panel-h"><h2>Ações de produtividade</h2></div>
-    <div class="panel-b"><p style="white-space:pre-wrap;margin:0">{{ plano.acoes_produtividade|default:"—" }}</p></div>
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Ações 01–20</h2></div>
+  <div class="panel-b" style="overflow-x:auto">
+    <table class="table" style="width:100%;min-width:640px">
+      <thead><tr><th>Ação</th><th>Mecânica</th><th>Previsão</th><th>Responsável</th></tr></thead>
+      <tbody>
+        {% for a in acoes_01_20 %}
+          {% if a.acao or a.mecanica or a.previsao_vendas %}
+          <tr>
+            <td>{{ a.acao|default:"—" }}</td>
+            <td style="white-space:pre-wrap">{{ a.mecanica|default:"—" }}</td>
+            <td>{{ a.previsao_vendas|default:"—" }}</td>
+            <td>{{ a.responsavel|default:"—" }}</td>
+          </tr>
+          {% endif %}
+        {% empty %}
+        <tr><td colspan="4" class="help">Nenhuma ação registrada.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 
 <div class="panel" style="margin-bottom:1rem">
-  <div class="panel-h"><h2>Responsável</h2></div>
+  <div class="panel-h"><h2>21–31 · Escala e metas (sustentação)</h2></div>
+  <div class="panel-b" style="overflow-x:auto">
+    <table class="table" style="width:100%;min-width:420px">
+      <thead><tr><th>Data</th><th>Vendedores</th><th>Vendas VB DU</th></tr></thead>
+      <tbody>
+        {% for L in linhas_21_31 %}
+        <tr><td>{{ L.label }}</td><td>{{ L.escala|default:"0" }}</td><td>{{ L.meta|default:"0" }}</td></tr>
+        {% empty %}
+        <tr><td colspan="3" class="help">Sem dias neste bloco.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Ações 21–31</h2></div>
+  <div class="panel-b" style="overflow-x:auto">
+    <table class="table" style="width:100%;min-width:640px">
+      <thead><tr><th>Ação</th><th>Mecânica</th><th>Previsão</th><th>Responsável</th></tr></thead>
+      <tbody>
+        {% for a in acoes_21_31 %}
+          {% if a.acao or a.mecanica or a.previsao_vendas %}
+          <tr>
+            <td>{{ a.acao|default:"—" }}</td>
+            <td style="white-space:pre-wrap">{{ a.mecanica|default:"—" }}</td>
+            <td>{{ a.previsao_vendas|default:"—" }}</td>
+            <td>{{ a.responsavel|default:"—" }}</td>
+          </tr>
+          {% endif %}
+        {% empty %}
+        <tr><td colspan="4" class="help">Nenhuma ação registrada.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Compromisso / responsável</h2></div>
   <div class="panel-b">
-    <p><strong>{{ plano.responsavel_nome|default:"—" }}</strong> · {{ plano.responsavel_funcao|default:"—" }}</p>
-    <p class="help">Contato: {{ plano.responsavel_contato|default:"—" }} · Substituto: {{ plano.responsavel_substituto|default:"—" }}</p>
+    <p><strong>{{ plano.responsavel_nome|default:"—" }}</strong></p>
+    <p class="help">Contato: {{ plano.responsavel_contato|default:"—" }}
+      · Compromisso: {% if plano.compromisso_confirmado %}confirmado{% if plano.compromisso_em %} em {{ plano.compromisso_em|date:"d/m/Y H:i" }}{% endif %}{% else %}não confirmado{% endif %}
+    </p>
   </div>
 </div>
 
 {% if plano.parecer_especialista %}
 <div class="panel" style="margin-bottom:1rem">
-  <div class="panel-h"><h2>Parecer atual</h2></div>
+  <div class="panel-h"><h2>Devolutiva atual</h2></div>
   <div class="panel-b">
     <p style="white-space:pre-wrap;margin:0">{{ plano.parecer_especialista }}</p>
     {% if plano.revisado_por %}<p class="help">Por {{ plano.revisado_por.get_full_name|default:plano.revisado_por.username }} em {{ plano.revisado_em|date:"d/m/Y H:i" }}</p>{% endif %}
@@ -57,20 +116,60 @@
 {% endif %}
 
 {% if pode_revisar %}
-<form method="post" action="{% url 'plano_operacao_revisar' plano.pk %}" class="panel">
+<form method="post" action="{% url 'plano_operacao_revisar' plano.pk %}" class="panel" style="margin-bottom:1rem">
   {% csrf_token %}
-  <div class="panel-h"><h2>Revisão do especialista</h2></div>
+  <div class="panel-h"><h2>Devolutiva do especialista</h2></div>
   <div class="panel-b">
-    <label>Parecer (obrigatório para pedir ajuste)
-      <textarea name="parecer_especialista" rows="4" class="inp" placeholder="Pontos frágeis ou confirmação de aprovação…">{{ plano.parecer_especialista }}</textarea>
+    <label>Parecer (obrigatório para devolutiva / aprimorar)
+      <textarea name="parecer_especialista" rows="4" class="inp" placeholder="Pontos frágeis, lacunas ou orientação objetiva…">{{ plano.parecer_especialista }}</textarea>
     </label>
     <div class="form-actions" style="margin-top:0.85rem;display:flex;gap:0.75rem;flex-wrap:wrap">
-      <button class="btn btn-primary" type="submit" name="acao" value="aprovar">Aprovar</button>
-      <button class="btn btn-secondary" type="submit" name="acao" value="ajustar">Pedir ajuste</button>
+      <button class="btn btn-primary" type="submit" name="acao" value="devolutiva">Registrar devolutiva</button>
+      <button class="btn btn-secondary" type="submit" name="acao" value="ajustar">Solicitar aprimoramento</button>
+    </div>
+  </div>
+
+  <div class="panel-h"><h2>Checkpoint pré-21–31</h2></div>
+  <div class="panel-b" style="overflow-x:auto">
+    <p class="help">Compare compromisso, realizado/projeção e gap. Se houver gap, registre a reação concreta para 21–31.</p>
+    <table class="table" style="width:100%;min-width:640px">
+      <thead>
+        <tr>
+          <th>Indicador</th>
+          <th>Compromisso</th>
+          <th>Realizado / projeção</th>
+          <th>Gap</th>
+          <th>Reação para 21–31</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in checkpoint_rows %}
+        <tr>
+          <td>{{ row.label }}</td>
+          <td><input type="text" class="inp" name="checkpoint_{{ row.chave }}_compromisso" value="{{ row.valores.compromisso }}"></td>
+          <td><input type="text" class="inp" name="checkpoint_{{ row.chave }}_realizado" value="{{ row.valores.realizado }}"></td>
+          <td><input type="text" class="inp" name="checkpoint_{{ row.chave }}_gap" value="{{ row.valores.gap }}"></td>
+          <td><input type="text" class="inp" name="checkpoint_{{ row.chave }}_reacao" value="{{ row.valores.reacao }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel-h"><h2>Reforço com a equipe · 18/12</h2></div>
+  <div class="panel-b">
+    <p class="help">Evidência mínima da comunicação do plano 21–31 já recalibrado.</p>
+    {% for item in reforco_itens %}
+    <div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;margin-bottom:0.55rem">
+      <span style="min-width:280px">{{ item.label }}</span>
+      <label><input type="radio" name="reforco_{{ item.chave }}" value="sim" {% if item.valor == "sim" %}checked{% endif %}> Sim</label>
+      <label><input type="radio" name="reforco_{{ item.chave }}" value="nao" {% if item.valor == "nao" %}checked{% endif %}> Não</label>
+    </div>
+    {% endfor %}
+    <div class="form-actions" style="margin-top:0.85rem">
+      <button class="btn btn-secondary" type="submit" name="acao" value="salvar_checkpoint">Salvar checkpoint e 18/12</button>
     </div>
   </div>
 </form>
-{% elif plano.status == "aprovado" %}
-<p class="help">Plano aprovado — revisão encerrada.</p>
 {% endif %}
 {% endblock %}

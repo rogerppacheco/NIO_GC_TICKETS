@@ -36,7 +36,19 @@
 {% if eh_gestor and gestao_escopo == "meus" %}
 <div class="panel" style="margin-bottom:1rem;background:#eff6ff;border-color:#bfdbfe;">
   <div class="panel-b" style="padding:0.6rem 1rem;font-size:0.875rem;color:#1e40af;">
-    💡 <strong>Atenção:</strong> Você está visualizando apenas os parceiros da aba <strong>Meus parceiros</strong>. Para visualizar os relatórios de outros especialistas (Ricardo, Samuel, Carla, Caio, etc.), clique na aba <a href="?escopo=todos{% if lote_ativo %}&amp;lote={{ lote_ativo }}{% endif %}" style="font-weight:600;text-decoration:underline;">Todos</a> ou <a href="?escopo=outros{% if lote_ativo %}&amp;lote={{ lote_ativo }}{% endif %}" style="font-weight:600;text-decoration:underline;">Outros especialistas</a>.
+    💡 <strong>Atenção:</strong> Você está visualizando apenas os parceiros da aba <strong>Meus parceiros</strong>. Para visualizar os relatórios de outros especialistas (Ricardo, Samuel, Carla, Caio, Maxwell, etc.), clique na aba <a href="?escopo=todos{% if lote_ativo %}&amp;lote={{ lote_ativo }}{% endif %}" style="font-weight:600;text-decoration:underline;">Todos</a> ou <a href="?escopo=outros{% if lote_ativo %}&amp;lote={{ lote_ativo }}{% endif %}" style="font-weight:600;text-decoration:underline;">Outros especialistas</a>.
+  </div>
+</div>
+{% endif %}
+
+{% if ocultos_escopo %}
+<div class="panel" style="margin-bottom:1rem;background:#fff7ed;border-color:#fed7aa;">
+  <div class="panel-b" style="padding:0.6rem 1rem;font-size:0.875rem;color:#9a3412;">
+    <strong>{{ ocultos_escopo|length }} PDV(s) deste lote estão fora do escopo atual</strong>
+    (razão social ok — o relatório foi gerado, mas a aba atual não lista a carteira deles):
+    {{ ocultos_escopo|join:", " }}{% if ocultos_escopo|length >= 20 %}…{% endif %}.
+    Abra <a href="?escopo=todos{% if lote_ativo %}&amp;lote={{ lote_ativo }}{% endif %}" style="font-weight:600;text-decoration:underline;">Todos</a>
+    para ver e enviar a planilha/mensagem.
   </div>
 </div>
 {% endif %}
