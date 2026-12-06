@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -92,9 +92,23 @@ def plano_operacao_parceiro(request: HttpRequest) -> HttpResponse:
             return redirect("plano_operacao_parceiro")
 
         acao = (request.POST.get("acao") or "rascunho").strip()
+        autosave = (
+            request.headers.get("X-Plano-Autosave") == "1"
+            or (request.POST.get("autosave") or "") == "1"
+        )
         aplicar_campos_parceiro(plano, request.POST, campanha)
         plano.contato = contato
         plano.preenchido_por = request.user
+
+        if autosave:
+            if plano.status not in {
+                PlanoOperacaoResposta.Status.ENVIADO,
+                PlanoOperacaoResposta.Status.AJUSTAR,
+                PlanoOperacaoResposta.Status.REENVIADO,
+            }:
+                plano.status = PlanoOperacaoResposta.Status.RASCUNHO
+            plano.save()
+            return JsonResponse({"ok": True, "status": plano.status})
 
         if acao == "enviar":
             erros = validar_envio(plano, campanha)

@@ -159,6 +159,11 @@ def extrair_acoes_post(post, prefixo: str) -> list[dict[str, str]]:
     return out
 
 
+def _post_tem_prefixo(post, prefixo: str) -> bool:
+    marcador = prefixo if str(prefixo).endswith("_") else f"{prefixo}_"
+    return any(str(chave).startswith(marcador) for chave in post)
+
+
 def extrair_grade_post(post, campanha: CampanhaFormulario) -> tuple[dict, dict]:
     escala: dict[str, int] = {}
     metas: dict[str, int] = {}
@@ -170,30 +175,52 @@ def extrair_grade_post(post, campanha: CampanhaFormulario) -> tuple[dict, dict]:
 
 
 def aplicar_campos_parceiro(plano: PlanoOperacaoResposta, post, campanha: CampanhaFormulario) -> None:
-    escala, metas = extrair_grade_post(post, campanha)
+    """Atualiza só as seções presentes no POST.
+
+    Abas ocultas em alguns navegadores (WebView do WhatsApp) não entram no
+    envio. Substituir o plano inteiro nesses casos apagava escala e ações
+    já digitadas — em especial a parte da oferta.
+    """
+    escala = dict(plano.escala_diaria or {})
+    metas = dict(plano.metas_vb_du or {})
+    for dia in campanha.datas_operacao():
+        k = chave_data(dia)
+        chave_escala = f"escala_{k}"
+        chave_meta = f"meta_{k}"
+        if chave_escala in post:
+            escala[k] = _int_ou_zero(post.get(chave_escala))
+        if chave_meta in post:
+            metas[k] = _int_ou_zero(post.get(chave_meta))
     plano.escala_diaria = escala
     plano.metas_vb_du = metas
-    plano.acoes_01_20 = extrair_acoes_post(post, "acoes_01_20")
-    plano.acoes_21_31 = extrair_acoes_post(post, "acoes_21_31")
-    plano.responsavel_nome = (post.get("responsavel_nome") or "").strip()[:120]
-    plano.responsavel_contato = (post.get("responsavel_contato") or "").strip()[:40]
-    # Campos legados deixam de ser exigidos na UI.
-    plano.responsavel_funcao = (post.get("responsavel_funcao") or plano.responsavel_funcao or "").strip()[:120]
-    plano.responsavel_substituto = (
-        post.get("responsavel_substituto") or plano.responsavel_substituto or ""
-    ).strip()[:180]
-    compromisso = (post.get("compromisso_confirmado") or "").strip().lower() in {
-        "1",
-        "on",
-        "true",
-        "yes",
-        "sim",
-    }
-    plano.compromisso_confirmado = compromisso
-    if compromisso and not plano.compromisso_em:
-        plano.compromisso_em = timezone.now()
-    if not compromisso:
-        plano.compromisso_em = None
+
+    if _post_tem_prefixo(post, "acoes_01_20"):
+        plano.acoes_01_20 = extrair_acoes_post(post, "acoes_01_20")
+    if _post_tem_prefixo(post, "acoes_21_31"):
+        plano.acoes_21_31 = extrair_acoes_post(post, "acoes_21_31")
+
+    if "responsavel_nome" in post:
+        plano.responsavel_nome = (post.get("responsavel_nome") or "").strip()[:120]
+    if "responsavel_contato" in post:
+        plano.responsavel_contato = (post.get("responsavel_contato") or "").strip()[:40]
+    if "responsavel_funcao" in post:
+        plano.responsavel_funcao = (post.get("responsavel_funcao") or "").strip()[:120]
+    if "responsavel_substituto" in post:
+        plano.responsavel_substituto = (post.get("responsavel_substituto") or "").strip()[:180]
+
+    if "responsavel_nome" in post or "compromisso_confirmado" in post:
+        compromisso = (post.get("compromisso_confirmado") or "").strip().lower() in {
+            "1",
+            "on",
+            "true",
+            "yes",
+            "sim",
+        }
+        plano.compromisso_confirmado = compromisso
+        if compromisso and not plano.compromisso_em:
+            plano.compromisso_em = timezone.now()
+        if not compromisso:
+            plano.compromisso_em = None
 
 
 def _grade_tem_valor(mapa: dict | None, dias: list[date]) -> bool:

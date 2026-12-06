@@ -46,7 +46,7 @@
 {% if modo_preview %}
 <div class="panel" id="form-plano-operacao">
 {% else %}
-<form method="post" class="panel" id="form-plano-operacao">
+<form method="post" class="panel" id="form-plano-operacao" data-plano-id="{{ plano.pk }}" action="{% url 'plano_operacao_parceiro' %}">
   {% csrf_token %}
 {% endif %}
 
@@ -221,9 +221,10 @@
   <p class="help" style="padding:1rem">Esta é só a prévia. Quem preenche e envia é o parceiro no portal.</p>
 </div>
   {% elif not somente_leitura %}
-  <div class="form-actions" style="padding:1rem;display:flex;gap:0.75rem;flex-wrap:wrap;border-top:1px solid var(--line)">
+  <div class="form-actions" style="padding:1rem;display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center;border-top:1px solid var(--line)">
     <button class="btn btn-secondary" type="submit" name="acao" value="rascunho">Salvar rascunho</button>
     <button class="btn btn-primary" type="submit" name="acao" value="enviar">Enviar plano</button>
+    <span class="help" data-plano-save-status aria-live="polite"></span>
   </div>
 </form>
   {% else %}
@@ -235,6 +236,14 @@
 (function () {
   var root = document.getElementById("form-plano-operacao");
   if (!root) return;
+  var planoId = root.getAttribute("data-plano-id") || "";
+  var tabKey = planoId ? "nio_plano_tab_" + planoId : "";
+  var draftKey = planoId ? "nio_plano_draft_" + planoId : "";
+  var statusEl = root.querySelector("[data-plano-save-status]");
+  var saveTimer = null;
+  var saveAbort = null;
+  var enviando = false;
+  var restaurando = false;
 
   function showTab(name) {
     root.querySelectorAll(".tab[data-tab]").forEach(function (btn) {
@@ -247,6 +256,20 @@
       panel.classList.toggle("is-active", on);
       if (on) panel.removeAttribute("hidden");
       else panel.setAttribute("hidden", "hidden");
+    });
+    if (tabKey) {
+      try { sessionStorage.setItem(tabKey, name); } catch (e) {}
+    }
+  }
+
+  function abaAtiva() {
+    var active = root.querySelector(".tab.is-active");
+    return active ? active.getAttribute("data-tab") : "identificacao";
+  }
+
+  function revelarTudo() {
+    root.querySelectorAll(".tab-panel[data-panel]").forEach(function (panel) {
+      panel.removeAttribute("hidden");
     });
   }
 
@@ -272,8 +295,126 @@
   root.querySelectorAll("[data-add-acao]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       addRow(btn.getAttribute("data-add-acao"), btn.getAttribute("data-table"));
+      guardarLocal();
+      agendarSalvar();
     });
   });
+
+  function campos() {
+    return root.querySelectorAll("input, select, textarea");
+  }
+
+  function coletar() {
+    var data = {};
+    campos().forEach(function (el) {
+      if (!el.name || el.type === "hidden" || el.type === "submit" || el.type === "button") return;
+      if (el.type === "checkbox" || el.type === "radio") {
+        data[el.name] = el.checked ? (el.value || "1") : "";
+        return;
+      }
+      data[el.name] = el.value;
+    });
+    return data;
+  }
+
+  function guardarLocal() {
+    if (!draftKey || root.tagName !== "FORM") return;
+    try {
+      localStorage.setItem(draftKey, JSON.stringify(coletar()));
+    } catch (e) {}
+  }
+
+  function restaurarLocal() {
+    if (!draftKey || root.tagName !== "FORM") return;
+    var raw;
+    try { raw = localStorage.getItem(draftKey); } catch (e) { return; }
+    if (!raw) return;
+    var data;
+    try { data = JSON.parse(raw); } catch (e) { return; }
+    var mudou = false;
+    restaurando = true;
+    Object.keys(data).forEach(function (name) {
+      var el = root.querySelector('[name="' + name + '"]');
+      if (!el || el.type === "hidden" || el.type === "file") return;
+      if (el.type === "checkbox" || el.type === "radio") {
+        if (!el.checked && data[name]) {
+          el.checked = true;
+          mudou = true;
+        }
+        return;
+      }
+      if (!el.value && data[name]) {
+        el.value = data[name];
+        mudou = true;
+      }
+    });
+    restaurando = false;
+    if (mudou) agendarSalvar();
+  }
+
+  function setStatus(texto) {
+    if (statusEl) statusEl.textContent = texto || "";
+  }
+
+  function agendarSalvar() {
+    if (restaurando || enviando || root.tagName !== "FORM") return;
+    clearTimeout(saveTimer);
+    setStatus("Salvando…");
+    saveTimer = setTimeout(salvarAgora, 700);
+  }
+
+  function salvarAgora() {
+    if (enviando || root.tagName !== "FORM") return;
+    var aba = abaAtiva();
+    revelarTudo();
+    var data = new FormData(root);
+    showTab(aba);
+    data.set("acao", "rascunho");
+    data.set("autosave", "1");
+    if (saveAbort) saveAbort.abort();
+    saveAbort = new AbortController();
+    fetch(root.getAttribute("action") || window.location.href, {
+      method: "POST",
+      body: data,
+      credentials: "same-origin",
+      headers: { "X-Plano-Autosave": "1", "Accept": "application/json" },
+      signal: saveAbort.signal
+    }).then(function (res) {
+      if (!res.ok) throw new Error("save");
+      setStatus("Salvo");
+      guardarLocal();
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      setStatus("Sem conexão — o texto continua nesta tela");
+    });
+  }
+
+  if (root.tagName === "FORM") {
+    restaurarLocal();
+    root.addEventListener("input", function () {
+      guardarLocal();
+      agendarSalvar();
+    });
+    root.addEventListener("change", function () {
+      guardarLocal();
+      agendarSalvar();
+    });
+    root.addEventListener("submit", function () {
+      enviando = true;
+      clearTimeout(saveTimer);
+      if (saveAbort) saveAbort.abort();
+      revelarTudo();
+      guardarLocal();
+    });
+    window.addEventListener("pagehide", guardarLocal);
+  }
+
+  if (tabKey) {
+    try {
+      var salva = sessionStorage.getItem(tabKey);
+      if (salva && root.querySelector('.tab[data-tab="' + salva + '"]')) showTab(salva);
+    } catch (e) {}
+  }
 })();
 </script>
 {% endblock %}

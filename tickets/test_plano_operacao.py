@@ -176,6 +176,57 @@ class PlanoOperacaoTests(TestCase):
         self.assertEqual(plano.status, PlanoOperacaoResposta.Status.REENVIADO)
         self.assertEqual(plano.responsavel_nome, "Maria Atualizada")
 
+    def test_post_incompleto_nao_apaga_escala_nem_oferta(self):
+        self._login_pdv()
+        self.client.post(
+            reverse("plano_operacao_parceiro"),
+            self._payload_completo(acao="rascunho"),
+        )
+        plano = PlanoOperacaoResposta.objects.get(parceiro=self.pdv)
+        dia = chave_data(self.campanha.data_inicio)
+        self.assertEqual(plano.escala_diaria[dia], 3)
+        self.assertEqual(plano.acoes_21_31[0]["mecanica"], "R$100 por 100% escala e 5 vendas")
+
+        r = self.client.post(
+            reverse("plano_operacao_parceiro"),
+            {
+                "acao": "rascunho",
+                "acoes_01_20_0_acao": "Oferta revisada",
+                "acoes_01_20_0_mecanica": "4 vendedores em Montes Claros",
+                "acoes_01_20_0_previsao_vendas": "10",
+                "acoes_01_20_0_responsavel": "João",
+            },
+        )
+        self.assertEqual(r.status_code, 302)
+        plano.refresh_from_db()
+        self.assertEqual(plano.acoes_01_20[0]["acao"], "Oferta revisada")
+        self.assertEqual(plano.acoes_21_31[0]["acao"], "Campanha presença")
+        self.assertEqual(plano.escala_diaria[dia], 3)
+        self.assertEqual(plano.metas_vb_du[dia], 5)
+        self.assertEqual(plano.responsavel_nome, "Maria Silva")
+        self.assertTrue(plano.compromisso_confirmado)
+
+    def test_autosave_grava_oferta_sem_recarregar(self):
+        self._login_pdv()
+        r = self.client.post(
+            reverse("plano_operacao_parceiro"),
+            {
+                "autosave": "1",
+                "acao": "rascunho",
+                "acoes_21_31_0_acao": "Oferta 21-31",
+                "acoes_21_31_0_mecanica": "R$ 100 para quem cumprir a escala",
+                "acoes_21_31_0_previsao_vendas": "25",
+                "acoes_21_31_0_responsavel": "Maria",
+            },
+            HTTP_X_PLANO_AUTOSAVE="1",
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["ok"], True)
+        plano = PlanoOperacaoResposta.objects.get(parceiro=self.pdv)
+        self.assertEqual(plano.status, PlanoOperacaoResposta.Status.RASCUNHO)
+        self.assertEqual(plano.acoes_21_31[0]["acao"], "Oferta 21-31")
+        self.assertEqual(plano.acoes_01_20, [])
+
     def test_campanha_inativa_bloqueia_parceiro(self):
         self.campanha.ativo = False
         self.campanha.save(update_fields=["ativo"])
