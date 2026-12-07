@@ -2,6 +2,9 @@
 """Testes do formulário Plano de Operação Dezembro v1 (01–31)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -24,6 +27,8 @@ from tickets.plano_operacao_service import (
     SITUACAO_ZERADO,
     avaliar_preenchimento,
     chave_data,
+    listar_empresarios,
+    mensagem_plano_whatsapp,
     montar_painel_acompanhamento,
 )
 
@@ -360,6 +365,12 @@ class PlanoOperacaoTests(TestCase):
     def test_painel_acompanhamento_por_especialista_e_gerencia(self):
         self.spec.perfil_staff.gerencia = "MG Interior"
         self.spec.perfil_staff.save(update_fields=["gerencia"])
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Empresário Painel",
+            cargo=ContatoParceiro.Cargo.EMPRESARIO,
+            telefone="31977770000",
+        )
         self._login_pdv()
         self.client.post(reverse("plano_operacao_parceiro"), self._payload_completo())
 
@@ -370,18 +381,82 @@ class PlanoOperacaoTests(TestCase):
         self.assertContains(r, "Por especialista")
         self.assertContains(r, "PO100")
         self.assertContains(r, "Completo")
+        self.assertContains(r, "Empresário Painel")
+        self.assertContains(r, "Agradecer no WPP")
         self.assertNotContains(r, "PDV Fora")
 
         painel = montar_painel_acompanhamento(self.spec, self.campanha)
         self.assertEqual(painel["totais"]["pdvs"], 1)
         self.assertEqual(painel["totais"]["completos"], 1)
         self.assertEqual(painel["por_especialista"][0]["nome"], "Spec")
+        self.assertEqual(painel["por_especialista"][0]["linhas"][0]["pdv"], "PO100")
         self.assertEqual(painel["por_gerencia"][0]["nome"], "MG Interior")
 
         r2 = self.client.get(reverse("plano_operacao_painel") + "?agrupar=gerencia")
         self.assertEqual(r2.status_code, 200)
         self.assertContains(r2, "MG Interior")
         self.assertContains(r2, "Por gerência")
+        self.assertContains(r2, "Agradecer no WPP")
+
+    def test_mensagens_whatsapp_e_escolha_empresario(self):
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Dono Um",
+            cargo=ContatoParceiro.Cargo.EMPRESARIO,
+            telefone="31988880001",
+        )
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Dono Dois",
+            cargo=ContatoParceiro.Cargo.EMPRESARIO,
+            telefone="31988880002",
+        )
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Backoffice Sem WPP",
+            cargo=ContatoParceiro.Cargo.BACKOFFICE,
+            telefone="31988880003",
+        )
+        empresarios = listar_empresarios(self.pdv)
+        self.assertEqual(len(empresarios), 2)
+        self.assertEqual({e["nome"] for e in empresarios}, {"Dono Um", "Dono Dois"})
+
+        completo = mensagem_plano_whatsapp(
+            {"pdv": "PO100", "nome": "PDV Plano", "pct": 100, "situacao": SITUACAO_COMPLETO}
+        )
+        self.assertIn("compromisso firmado", completo["texto"])
+        pendente = mensagem_plano_whatsapp(
+            {"pdv": "PO100", "nome": "PDV Plano", "pct": 22, "situacao": SITUACAO_PARCIAL},
+            portal_url="https://exemplo/abrir/plano-operacao/",
+        )
+        self.assertIn("quarta-feira", pendente["texto"])
+        self.assertIn("terminar antes", pendente["texto"])
+        self.assertIn("https://exemplo/abrir/plano-operacao/", pendente["texto"])
+
+        self._login_pdv()
+        self.client.post(reverse("plano_operacao_parceiro"), self._payload_completo())
+        contato = ContatoParceiro.objects.get(parceiro=self.pdv, nome="Dono Um")
+        self.client.force_login(self.spec)
+        with patch(
+            "gestao.messaging.syncwa.syncwa_configurado", return_value=True
+        ), patch(
+            "gestao.messaging.instancia.instancia_para_envio", return_value="inst-teste"
+        ), patch(
+            "gestao.messaging.syncwa.enviar_texto"
+        ) as enviar:
+            enviar.return_value = SimpleNamespace(ok=True, message_id="abc", error="")
+            r = self.client.post(
+                reverse("plano_operacao_whatsapp"),
+                {
+                    "parceiro_id": self.pdv.pk,
+                    "contato_id": contato.pk,
+                    "agrupar": "especialista",
+                },
+            )
+        self.assertEqual(r.status_code, 302)
+        self.assertIn(reverse("plano_operacao_painel"), r["Location"])
+        enviar.assert_called_once()
+        self.assertIn("compromisso firmado", enviar.call_args.args[1])
 
     def test_gestor_toggle_e_export(self):
         PlanoOperacaoResposta.objects.create(

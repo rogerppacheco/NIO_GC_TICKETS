@@ -12,7 +12,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 
 from tickets.acesso import eh_gerencia, eh_gestor, parceiros_visiveis, tem_acesso_interno
-from tickets.models import CampanhaFormulario, PlanoOperacaoResposta
+from tickets.models import CampanhaFormulario, ContatoParceiro, Parceiro, PlanoOperacaoResposta
 
 SLUG_DEZ_2026 = "operacao-dez-2026"
 SLUG_DEZ_2026_LEGADO = "operacao-21-31-dez-2026"
@@ -439,6 +439,112 @@ def agregar_grupo_painel(linhas: list[dict], chave: str, titulo: str) -> list[di
     return out
 
 
+def listar_empresarios(parceiro: Parceiro) -> list[dict[str, Any]]:
+    """Contatos empresário/diretor com WhatsApp cadastrado."""
+    out: list[dict[str, Any]] = []
+    for c in parceiro.contatos.all():
+        if not c.ativo or not c.eh_empresario():
+            continue
+        fone = (c.telefone or "").strip()
+        if not fone:
+            continue
+        out.append(
+            {
+                "id": c.pk,
+                "nome": c.nome,
+                "telefone": fone,
+                "cargo": c.cargo or "Empresário",
+            }
+        )
+    return out
+
+
+def mensagem_plano_whatsapp(linha: dict[str, Any], *, portal_url: str = "") -> dict[str, str]:
+    """Textos prontos: agradecimento (completo) ou cobrança amigável (pendente)."""
+    nome_pdv = f"{linha.get('pdv') or ''} — {linha.get('nome') or ''}".strip(" —")
+    pct = int(linha.get("pct") or 0)
+    situacao = linha.get("situacao") or SITUACAO_ZERADO
+    if situacao == SITUACAO_COMPLETO:
+        texto = (
+            f"Olá! Passando para agradecer o *compromisso firmado* no "
+            f"*Plano de Operação de dezembro* do PDV *{nome_pdv}*.\n\n"
+            f"O plano está completo ({pct}%) e isso ajuda muito a organizar "
+            f"a operação 01–20 e 21–31. Contamos com você na execução — "
+            f"obrigado pela parceria!"
+        )
+        titulo = "Agradecer compromisso"
+    else:
+        texto = (
+            f"Olá! Precisamos da sua ajuda para *concluir o Plano de Operação "
+            f"de dezembro* do PDV *{nome_pdv}* (hoje em *{pct}%*).\n\n"
+            f"O prazo é até *quarta-feira*, mas precisamos *terminar antes* "
+            f"para dar tempo de orientar a equipe. Pode completar ainda hoje?\n\n"
+            f"Qualquer dúvida, estou à disposição."
+        )
+        if portal_url:
+            texto += f"\n\nAcesse: {portal_url}"
+        titulo = "Pedir conclusão"
+    return {"titulo": titulo, "texto": texto, "tipo": situacao}
+
+
+def enviar_whatsapp_empresario_plano(
+    user,
+    *,
+    parceiro: Parceiro,
+    contato: ContatoParceiro,
+    texto: str,
+) -> tuple[bool, str]:
+    """Envia mensagem do plano ao empresário via WhatsApp do usuário logado."""
+    from gestao.messaging.instancia import instancia_para_envio
+    from gestao.messaging.syncwa import (
+        SyncWAError,
+        enviar_texto,
+        normalizar_destino,
+        syncwa_configurado,
+    )
+    from gestao.models import EnvioWhatsApp
+
+    if not syncwa_configurado():
+        return False, "WhatsApp não está configurado no sistema."
+    if not contato.eh_empresario():
+        return False, "O contato selecionado não é empresário."
+    if contato.parceiro_id != parceiro.pk:
+        return False, "Contato não pertence a este PDV."
+    fone = (contato.telefone or "").strip()
+    if not fone:
+        return False, "Este empresário não tem WhatsApp cadastrado."
+    corpo = (texto or "").strip()
+    if not corpo:
+        return False, "Mensagem vazia."
+
+    try:
+        jid = normalizar_destino(fone)
+        inst = instancia_para_envio(user)
+    except SyncWAError as exc:
+        return False, str(exc)
+    except Exception as exc:
+        return False, f"Destino inválido: {exc}"
+
+    resp = enviar_texto(jid, corpo, instance=inst)
+    if not resp.ok:
+        return False, resp.error or "Falha ao enviar WhatsApp."
+
+    try:
+        EnvioWhatsApp.objects.create(
+            tipo=EnvioWhatsApp.Tipo.LIVRE,
+            status=EnvioWhatsApp.Status.ENVIADO,
+            parceiro=parceiro,
+            destino_jid=jid,
+            destino_nome=f"{contato.nome} (empresário)",
+            mensagem=corpo,
+            syncwa_message_id=getattr(resp, "message_id", "") or "",
+            criado_por=user if getattr(user, "is_authenticated", False) else None,
+        )
+    except Exception:
+        pass
+    return True, f"Mensagem enviada para {contato.nome}."
+
+
 def montar_painel_acompanhamento(user, campanha: CampanhaFormulario) -> dict[str, Any]:
     """PDVs visíveis + preenchimento, agrupados por especialista e gerência."""
     from tickets.acesso import gerencia_de, parceiros_visiveis
@@ -447,6 +553,7 @@ def montar_painel_acompanhamento(user, campanha: CampanhaFormulario) -> dict[str
         parceiros_visiveis(user)
         .filter(ativo=True)
         .select_related("especialista", "especialista__perfil_staff")
+        .prefetch_related("contatos")
         .order_by("nome")
     )
     planos = {
@@ -461,6 +568,15 @@ def montar_painel_acompanhamento(user, campanha: CampanhaFormulario) -> dict[str
         plano = planos.get(pdv.pk)
         avaliacao = avaliar_preenchimento(plano, campanha)
         esp = pdv.especialista
+        empresarios = listar_empresarios(pdv)
+        msg = mensagem_plano_whatsapp(
+            {
+                "pdv": pdv.codigo_pdv,
+                "nome": pdv.nome,
+                "pct": avaliacao["pct"],
+                "situacao": avaliacao["situacao"],
+            }
+        )
         linhas.append(
             {
                 "parceiro_id": pdv.pk,
@@ -469,6 +585,9 @@ def montar_painel_acompanhamento(user, campanha: CampanhaFormulario) -> dict[str
                 "especialista": _nome_usuario(esp),
                 "especialista_id": esp.id if esp else None,
                 "gerencia": gerencia_de(esp) if esp else "Sem gerência",
+                "empresarios": empresarios,
+                "msg_titulo": msg["titulo"],
+                "msg_texto": msg["texto"],
                 **avaliacao,
             }
         )
@@ -486,10 +605,16 @@ def montar_painel_acompanhamento(user, campanha: CampanhaFormulario) -> dict[str
         "vend_total": sum(r["vend_total"] for r in linhas),
     }
     linhas.sort(key=lambda r: (r["situacao"] != SITUACAO_ZERADO, r["pct"], r["nome"].casefold()))
+    por_esp = agregar_grupo_painel(linhas, "especialista", "Sem especialista")
+    por_ger = agregar_grupo_painel(linhas, "gerencia", "Sem gerência")
+    for g in por_esp + por_ger:
+        g["linhas"].sort(
+            key=lambda r: (r["situacao"] != SITUACAO_ZERADO, r["pct"], r["nome"].casefold())
+        )
     return {
         "totais": totais,
-        "por_especialista": agregar_grupo_painel(linhas, "especialista", "Sem especialista"),
-        "por_gerencia": agregar_grupo_painel(linhas, "gerencia", "Sem gerência"),
+        "por_especialista": por_esp,
+        "por_gerencia": por_ger,
         "linhas": linhas,
     }
 

@@ -7,11 +7,12 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Q
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from tickets.acesso import tem_acesso_interno
-from tickets.models import CampanhaFormulario, PlanoOperacaoResposta
+from tickets.acesso import parceiros_visiveis, tem_acesso_interno
+from tickets.models import CampanhaFormulario, ContatoParceiro, PlanoOperacaoResposta
 from tickets.plano_operacao_service import (
     CHECKPOINT_COLS,
     CHECKPOINT_LINHAS,
@@ -22,10 +23,13 @@ from tickets.plano_operacao_service import (
     agregar_grupo_painel,
     aplicar_campos_equipe,
     aplicar_campos_parceiro,
+    avaliar_preenchimento,
     campanha_ativa,
     chave_data,
     contagens_status,
+    enviar_whatsapp_empresario_plano,
     exportar_excel,
+    mensagem_plano_whatsapp,
     montar_painel_acompanhamento,
     normalizar_acoes,
     pode_gerir_campanha,
@@ -259,6 +263,19 @@ def plano_operacao_painel(request: HttpRequest) -> HttpResponse:
         "linhas": linhas,
         "grupos": grupos,
     }
+    portal_abs = request.build_absolute_uri(
+        reverse("plano_operacao_parceiro")
+    )
+    for row in painel["linhas"]:
+        msg = mensagem_plano_whatsapp(row, portal_url=portal_abs)
+        row["msg_titulo"] = msg["titulo"]
+        row["msg_texto"] = msg["texto"]
+    for g in painel["grupos"]:
+        for row in g["linhas"]:
+            msg = mensagem_plano_whatsapp(row, portal_url=portal_abs)
+            row["msg_titulo"] = msg["titulo"]
+            row["msg_texto"] = msg["texto"]
+
     return render(
         request,
         "tickets/plano_operacao/painel.html",
@@ -270,6 +287,77 @@ def plano_operacao_painel(request: HttpRequest) -> HttpResponse:
             "agrupar": agrupar,
         },
     )
+
+
+@login_required
+@require_POST
+def plano_operacao_whatsapp(request: HttpRequest) -> HttpResponse:
+    """Envia mensagem de agradecimento ou cobrança ao empresário do PDV."""
+    if not tem_acesso_interno(request.user):
+        raise Http404()
+
+    campanha = campanha_ativa() or CampanhaFormulario.objects.order_by("-data_inicio").first()
+    if not campanha:
+        messages.error(request, "Nenhuma campanha ativa.")
+        return redirect("plano_operacao_painel")
+
+    try:
+        parceiro_id = int(request.POST.get("parceiro_id") or 0)
+        contato_id = int(request.POST.get("contato_id") or 0)
+    except (TypeError, ValueError):
+        messages.error(request, "Dados inválidos para envio.")
+        return redirect("plano_operacao_painel")
+
+    parceiro = parceiros_visiveis(request.user).filter(pk=parceiro_id, ativo=True).first()
+    if not parceiro:
+        messages.error(request, "PDV não encontrado na sua carteira.")
+        return redirect("plano_operacao_painel")
+
+    contato = ContatoParceiro.objects.filter(
+        pk=contato_id, parceiro=parceiro, ativo=True
+    ).first()
+    if not contato:
+        messages.error(request, "Empresário não encontrado neste PDV.")
+        return redirect("plano_operacao_painel")
+
+    plano = PlanoOperacaoResposta.objects.filter(
+        campanha=campanha, parceiro=parceiro
+    ).first()
+    avaliacao = avaliar_preenchimento(plano, campanha)
+    msg = mensagem_plano_whatsapp(
+        {
+            "pdv": parceiro.codigo_pdv,
+            "nome": parceiro.nome,
+            "pct": avaliacao["pct"],
+            "situacao": avaliacao["situacao"],
+        },
+        portal_url=request.build_absolute_uri(reverse("plano_operacao_parceiro")),
+    )
+    texto = (request.POST.get("mensagem") or "").strip() or msg["texto"]
+    ok, detalhe = enviar_whatsapp_empresario_plano(
+        request.user,
+        parceiro=parceiro,
+        contato=contato,
+        texto=texto,
+    )
+    if ok:
+        messages.success(request, detalhe)
+    else:
+        messages.error(request, detalhe)
+
+    qs = []
+    if request.POST.get("situacao"):
+        qs.append(f"situacao={request.POST.get('situacao')}")
+    if request.POST.get("agrupar"):
+        qs.append(f"agrupar={request.POST.get('agrupar')}")
+    if request.POST.get("q"):
+        from urllib.parse import quote
+
+        qs.append(f"q={quote(request.POST.get('q'))}")
+    destino = reverse("plano_operacao_painel")
+    if qs:
+        destino = f"{destino}?{'&'.join(qs)}"
+    return redirect(destino)
 
 
 def _ctx_detalhe(plano: PlanoOperacaoResposta, pode_revisar: bool) -> dict:

@@ -154,6 +154,11 @@ urlpatterns = [
         name="plano_operacao_painel",
     ),
     path(
+        "plano-operacao/whatsapp/",
+        plano_operacao_views.plano_operacao_whatsapp,
+        name="plano_operacao_whatsapp",
+    ),
+    path(
         "plano-operacao/formulario/",
         plano_operacao_views.plano_operacao_preview,
         name="plano_operacao_preview",

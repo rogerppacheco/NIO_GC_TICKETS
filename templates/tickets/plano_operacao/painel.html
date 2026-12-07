@@ -73,113 +73,110 @@
   </div>
 </div>
 
-<div class="panel" style="margin-bottom:1rem">
-  <div class="panel-h">
-    <h2>{% if agrupar == "gerencia" %}Por gerência{% else %}Por especialista{% endif %}</h2>
-  </div>
-  <div class="panel-b" style="overflow-x:auto">
-    <table class="table" style="width:100%;min-width:760px">
-      <thead>
-        <tr>
-          <th>{% if agrupar == "gerencia" %}Gerência{% else %}Especialista{% endif %}</th>
-          <th>PDVs</th>
-          <th>% médio</th>
-          <th>Zerados</th>
-          <th>Parciais</th>
-          <th>Completos</th>
-          <th>Compromissos</th>
-          <th>VB DU</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for g in painel.grupos %}
-        <tr>
-          <td><strong>{{ g.nome }}</strong></td>
-          <td>{{ g.pdvs }}</td>
-          <td>
-            <div class="po-pct">
-              <div class="po-pct-bar"><span style="width:{{ g.pct_medio }}%"></span></div>
-              <strong>{{ g.pct_medio }}%</strong>
-            </div>
-          </td>
-          <td><span class="pill po-pill-zerado">{{ g.zerados }}</span></td>
-          <td><span class="pill po-pill-parcial">{{ g.parciais }}</span></td>
-          <td><span class="pill po-pill-completo">{{ g.completos }}</span></td>
-          <td>{{ g.compromissos }}/{{ g.pdvs }}</td>
-          <td>{{ g.vb_total }}</td>
-        </tr>
-        {% empty %}
-        <tr><td colspan="8" class="help">Nenhum agrupamento neste filtro.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<div class="panel">
-  <div class="panel-h"><h2>PDVs</h2></div>
-  <div class="panel-b" style="overflow-x:auto">
-    <table class="table" style="width:100%;min-width:980px">
-      <thead>
-        <tr>
-          <th>PDV</th>
-          <th>Parceiro</th>
-          <th>Especialista</th>
-          <th>Gerência</th>
-          <th>Situação</th>
-          <th>Preenchimento</th>
-          <th>Compromisso</th>
-          <th>VB DU</th>
-          <th>Status</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for r in painel.linhas %}
-        <tr>
-          <td>{{ r.pdv }}</td>
-          <td>{{ r.nome }}</td>
-          <td>{{ r.especialista }}</td>
-          <td>{{ r.gerencia|default:"—" }}</td>
-          <td>
-            {% if r.situacao == "completo" %}
-              <span class="pill po-pill-completo">Completo</span>
-            {% elif r.situacao == "parcial" %}
-              <span class="pill po-pill-parcial">Parcial</span>
-            {% else %}
-              <span class="pill po-pill-zerado">Zerado</span>
-            {% endif %}
-          </td>
-          <td>
-            <div class="po-pct">
-              <div class="po-pct-bar"><span style="width:{{ r.pct }}%"></span></div>
-              <strong>{{ r.pct }}%</strong>
-            </div>
-            <div class="help">{{ r.feitos }}/{{ r.total }} critérios</div>
-          </td>
-          <td>{% if r.compromisso %}Sim{% else %}Não{% endif %}</td>
-          <td>{{ r.vb_total }}</td>
-          <td>
-            {% if r.status %}
-              <span class="pill {{ r.status }}">{{ r.status_label }}</span>
-            {% else %}
-              <span class="help">Não iniciado</span>
-            {% endif %}
-          </td>
-          <td>
-            {% if r.plano_id %}
-              <a href="{% url 'plano_operacao_detalhe' r.plano_id %}">Abrir</a>
-            {% else %}
-              —
-            {% endif %}
-          </td>
-        </tr>
-        {% empty %}
-        <tr><td colspan="10" class="help">Nenhum PDV neste filtro.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+<div class="po-grupos">
+  {% for g in painel.grupos %}
+  <details class="panel po-grupo" {% if forloop.first or g.pdvs <= 8 %}open{% endif %}>
+    <summary class="po-grupo-sum">
+      <div class="po-grupo-title">
+        <strong>{{ g.nome }}</strong>
+        <span class="help">{{ g.pdvs }} PDV{{ g.pdvs|pluralize }}</span>
+      </div>
+      <div class="po-grupo-meta">
+        <div class="po-pct">
+          <div class="po-pct-bar"><span style="width:{{ g.pct_medio }}%"></span></div>
+          <strong>{{ g.pct_medio }}%</strong>
+        </div>
+        <span class="pill po-pill-zerado">{{ g.zerados }} zer.</span>
+        <span class="pill po-pill-parcial">{{ g.parciais }} parc.</span>
+        <span class="pill po-pill-completo">{{ g.completos }} ok</span>
+        <span class="help">Compromisso {{ g.compromissos }}/{{ g.pdvs }} · VB {{ g.vb_total }}</span>
+      </div>
+    </summary>
+    <div class="panel-b po-grupo-body">
+      <div style="overflow-x:auto">
+        <table class="table po-grupo-table" style="width:100%;min-width:920px">
+          <thead>
+            <tr>
+              <th>PDV</th>
+              <th>Parceiro</th>
+              <th>Situação</th>
+              <th>%</th>
+              <th>VB DU</th>
+              <th>Empresário / WhatsApp</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in g.linhas %}
+            <tr>
+              <td>{{ r.pdv }}</td>
+              <td>
+                {{ r.nome }}
+                {% if r.plano_id %}
+                  <div class="help"><a href="{% url 'plano_operacao_detalhe' r.plano_id %}">Ver plano</a></div>
+                {% endif %}
+              </td>
+              <td>
+                {% if r.situacao == "completo" %}
+                  <span class="pill po-pill-completo">Completo</span>
+                {% elif r.situacao == "parcial" %}
+                  <span class="pill po-pill-parcial">Parcial</span>
+                {% else %}
+                  <span class="pill po-pill-zerado">Zerado</span>
+                {% endif %}
+              </td>
+              <td>
+                <div class="po-pct">
+                  <div class="po-pct-bar"><span style="width:{{ r.pct }}%"></span></div>
+                  <strong>{{ r.pct }}%</strong>
+                </div>
+              </td>
+              <td>{{ r.vb_total }}</td>
+              <td colspan="2">
+                {% if r.empresarios %}
+                <form method="post" action="{% url 'plano_operacao_whatsapp' %}" class="po-wpp-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="parceiro_id" value="{{ r.parceiro_id }}">
+                  <input type="hidden" name="agrupar" value="{{ agrupar }}">
+                  {% if situacao %}<input type="hidden" name="situacao" value="{{ situacao }}">{% endif %}
+                  {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+                  <div class="po-wpp-row">
+                    <label class="po-wpp-label">
+                      Empresário
+                      <select name="contato_id" class="inp" required>
+                        {% if r.empresarios|length > 1 %}
+                          <option value="">Escolha…</option>
+                        {% endif %}
+                        {% for e in r.empresarios %}
+                          <option value="{{ e.id }}">{{ e.nome }} · {{ e.telefone }}</option>
+                        {% endfor %}
+                      </select>
+                    </label>
+                    <button class="btn {% if r.situacao == 'completo' %}btn-secondary{% else %}btn-primary{% endif %}" type="submit" title="{{ r.msg_titulo }}">
+                      {% if r.situacao == "completo" %}Agradecer no WPP{% else %}Cobrar no WPP{% endif %}
+                    </button>
+                  </div>
+                  <details class="po-wpp-preview">
+                    <summary>Ver / editar mensagem</summary>
+                    <textarea name="mensagem" rows="6" class="inp mono">{{ r.msg_texto }}</textarea>
+                  </details>
+                </form>
+                {% else %}
+                  <span class="help">Sem empresário com WhatsApp cadastrado</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="7" class="help">Nenhum PDV neste grupo.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+  {% empty %}
+  <div class="panel"><div class="panel-b help">Nenhum agrupamento neste filtro.</div></div>
+  {% endfor %}
 </div>
 {% endif %}
 {% endblock %}
