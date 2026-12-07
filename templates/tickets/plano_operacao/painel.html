@@ -18,6 +18,36 @@
 </div>
 
 {% if campanha and painel %}
+{% with esc=escopo|default:"meus" %}
+{% if eh_gestor and gestao_gerencias %}
+<form method="post" action="{% url 'gestao_gerencia' %}" class="gestao-gerencia" style="margin:0 0 0.85rem;display:flex;justify-content:flex-end">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <label>
+    <span>Gerência</span>
+    <select name="gerencia" class="fila-pick" onchange="this.form.submit()" aria-label="Gerência do painel">
+      <option value="{{ gestao_gerencia_todas|default:'__todas__' }}" {% if gestao_gerencia_sel == gestao_gerencia_todas %}selected{% endif %}>Todas</option>
+      {% for g in gestao_gerencias %}
+      <option value="{{ g }}" {% if gestao_gerencia_sel == g %}selected{% endif %}>{{ g }}</option>
+      {% endfor %}
+    </select>
+  </label>
+</form>
+{% endif %}
+
+<div class="gestao-escopo" role="tablist" aria-label="Parceiros">
+  <a href="?escopo=meus&amp;agrupar={{ agrupar }}{% if situacao %}&amp;situacao={{ situacao }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}" class="{% if esc == 'meus' %}is-on{% endif %}">Meus parceiros <span class="help">({{ gestao_qtd_meus|default:0 }})</span></a>
+  <a href="?escopo=outros&amp;agrupar={{ agrupar }}{% if situacao %}&amp;situacao={{ situacao }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}" class="{% if esc == 'outros' %}is-on{% endif %}">Outros especialistas <span class="help">({{ gestao_qtd_outros|default:0 }})</span></a>
+  <a href="?escopo=todos&amp;agrupar={{ agrupar }}{% if situacao %}&amp;situacao={{ situacao }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}" class="{% if esc == 'todos' %}is-on{% endif %}">Todos <span class="help">({{ gestao_qtd_todos|default:0 }})</span></a>
+</div>
+{% if esc == "meus" and not gestao_qtd_meus %}
+  <p class="help" style="margin:-0.4rem 0 1rem">Você não tem PDVs neste recorte. Os cadastros da gerência estão em <strong>Outros especialistas</strong> ou <strong>Todos</strong>.</p>
+{% elif esc == "outros" %}
+  <p class="help" style="margin:-0.4rem 0 1rem">PDVs de outros especialistas da gerência selecionada.</p>
+{% elif esc == "todos" %}
+  <p class="help" style="margin:-0.4rem 0 1rem">Todos os PDVs da gerência — use para acompanhar o preenchimento de todos os especialistas.</p>
+{% endif %}
+
 {% with t=painel.totais %}
 <div class="po-painel-kpis">
   <div class="po-kpi">
@@ -55,12 +85,13 @@
 
 <div class="po-painel-filtros">
   <div class="help" style="display:flex;gap:0.85rem;flex-wrap:wrap;align-items:center">
-    <a href="?agrupar={{ agrupar }}{% if q %}&q={{ q|urlencode }}{% endif %}">{% if not situacao %}<strong>{% endif %}Todos{% if not situacao %}</strong>{% endif %}</a>
-    <a href="?situacao=zerado&agrupar={{ agrupar }}{% if q %}&q={{ q|urlencode }}{% endif %}">{% if situacao == "zerado" %}<strong>{% endif %}Zerados ({{ painel.totais.zerados }}){% if situacao == "zerado" %}</strong>{% endif %}</a>
-    <a href="?situacao=parcial&agrupar={{ agrupar }}{% if q %}&q={{ q|urlencode }}{% endif %}">{% if situacao == "parcial" %}<strong>{% endif %}Parciais ({{ painel.totais.parciais }}){% if situacao == "parcial" %}</strong>{% endif %}</a>
-    <a href="?situacao=completo&agrupar={{ agrupar }}{% if q %}&q={{ q|urlencode }}{% endif %}">{% if situacao == "completo" %}<strong>{% endif %}Completos ({{ painel.totais.completos }}){% if situacao == "completo" %}</strong>{% endif %}</a>
+    <a href="?escopo={{ esc }}&amp;agrupar={{ agrupar }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{% if not situacao %}<strong>{% endif %}Todos{% if not situacao %}</strong>{% endif %}</a>
+    <a href="?escopo={{ esc }}&amp;situacao=zerado&amp;agrupar={{ agrupar }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{% if situacao == "zerado" %}<strong>{% endif %}Zerados ({{ painel.totais.zerados }}){% if situacao == "zerado" %}</strong>{% endif %}</a>
+    <a href="?escopo={{ esc }}&amp;situacao=parcial&amp;agrupar={{ agrupar }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{% if situacao == "parcial" %}<strong>{% endif %}Parciais ({{ painel.totais.parciais }}){% if situacao == "parcial" %}</strong>{% endif %}</a>
+    <a href="?escopo={{ esc }}&amp;situacao=completo&amp;agrupar={{ agrupar }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{% if situacao == "completo" %}<strong>{% endif %}Completos ({{ painel.totais.completos }}){% if situacao == "completo" %}</strong>{% endif %}</a>
   </div>
   <form method="get" style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center">
+    <input type="hidden" name="escopo" value="{{ esc }}">
     {% if situacao %}<input type="hidden" name="situacao" value="{{ situacao }}">{% endif %}
     <input type="hidden" name="agrupar" value="{{ agrupar }}">
     <input type="search" name="q" value="{{ q }}" placeholder="PDV, parceiro, especialista ou gerência" class="inp" style="min-width:16rem">
@@ -68,8 +99,8 @@
   </form>
   <div class="help" style="display:flex;gap:0.75rem;flex-wrap:wrap">
     <span>Agrupar:</span>
-    <a href="?agrupar=especialista{% if situacao %}&situacao={{ situacao }}{% endif %}{% if q %}&q={{ q|urlencode }}{% endif %}">{% if agrupar == "especialista" %}<strong>{% endif %}Por especialista{% if agrupar == "especialista" %}</strong>{% endif %}</a>
-    <a href="?agrupar=gerencia{% if situacao %}&situacao={{ situacao }}{% endif %}{% if q %}&q={{ q|urlencode }}{% endif %}">{% if agrupar == "gerencia" %}<strong>{% endif %}Por gerência{% if agrupar == "gerencia" %}</strong>{% endif %}</a>
+    <a href="?escopo={{ esc }}&amp;agrupar=especialista{% if situacao %}&amp;situacao={{ situacao }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{% if agrupar == "especialista" %}<strong>{% endif %}Por especialista{% if agrupar == "especialista" %}</strong>{% endif %}</a>
+    <a href="?escopo={{ esc }}&amp;agrupar=gerencia{% if situacao %}&amp;situacao={{ situacao }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{% if agrupar == "gerencia" %}<strong>{% endif %}Por gerência{% if agrupar == "gerencia" %}</strong>{% endif %}</a>
   </div>
 </div>
 
@@ -137,6 +168,7 @@
                 <form method="post" action="{% url 'plano_operacao_whatsapp' %}" class="po-wpp-form">
                   {% csrf_token %}
                   <input type="hidden" name="parceiro_id" value="{{ r.parceiro_id }}">
+                  <input type="hidden" name="escopo" value="{{ esc }}">
                   <input type="hidden" name="agrupar" value="{{ agrupar }}">
                   {% if situacao %}<input type="hidden" name="situacao" value="{{ situacao }}">{% endif %}
                   {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
@@ -178,5 +210,6 @@
   <div class="panel"><div class="panel-b help">Nenhum agrupamento neste filtro.</div></div>
   {% endfor %}
 </div>
+{% endwith %}
 {% endif %}
 {% endblock %}

@@ -545,13 +545,17 @@ def enviar_whatsapp_empresario_plano(
     return True, f"Mensagem enviada para {contato.nome}."
 
 
-def montar_painel_acompanhamento(user, campanha: CampanhaFormulario) -> dict[str, Any]:
-    """PDVs visíveis + preenchimento, agrupados por especialista e gerência."""
-    from tickets.acesso import gerencia_de, parceiros_visiveis
+def montar_painel_acompanhamento(
+    user, campanha: CampanhaFormulario, escopo: str = "meus"
+) -> dict[str, Any]:
+    """PDVs da gerência (recorte Gestão) + preenchimento, por especialista/gerência."""
+    from tickets.acesso import gerencia_de, parceiros_gestao
 
+    esc = (escopo or "meus").strip().lower()
+    if esc not in {"meus", "outros", "todos"}:
+        esc = "meus"
     parceiros = list(
-        parceiros_visiveis(user)
-        .filter(ativo=True)
+        parceiros_gestao(user, esc)
         .select_related("especialista", "especialista__perfil_staff")
         .prefetch_related("contatos")
         .order_by("nome")

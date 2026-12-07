@@ -11,7 +11,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from tickets.acesso import parceiros_visiveis, tem_acesso_interno
+from tickets.acesso import (
+    escopo_gestao,
+    parceiros_gestao_ambos,
+    tem_acesso_interno,
+)
 from tickets.models import CampanhaFormulario, ContatoParceiro, PlanoOperacaoResposta
 from tickets.plano_operacao_service import (
     CHECKPOINT_COLS,
@@ -239,8 +243,9 @@ def plano_operacao_painel(request: HttpRequest) -> HttpResponse:
     agrupar = (request.GET.get("agrupar") or "especialista").strip().lower()
     if agrupar not in {"especialista", "gerencia"}:
         agrupar = "especialista"
+    escopo = escopo_gestao(request)
 
-    painel = montar_painel_acompanhamento(request.user, campanha)
+    painel = montar_painel_acompanhamento(request.user, campanha, escopo=escopo)
     linhas = painel["linhas"]
     if situacao:
         linhas = [r for r in linhas if r["situacao"] == situacao]
@@ -285,6 +290,7 @@ def plano_operacao_painel(request: HttpRequest) -> HttpResponse:
             "situacao": situacao,
             "q": q,
             "agrupar": agrupar,
+            "escopo": escopo,
         },
     )
 
@@ -308,9 +314,9 @@ def plano_operacao_whatsapp(request: HttpRequest) -> HttpResponse:
         messages.error(request, "Dados inválidos para envio.")
         return redirect("plano_operacao_painel")
 
-    parceiro = parceiros_visiveis(request.user).filter(pk=parceiro_id, ativo=True).first()
+    parceiro = parceiros_gestao_ambos(request.user).filter(pk=parceiro_id).first()
     if not parceiro:
-        messages.error(request, "PDV não encontrado na sua carteira.")
+        messages.error(request, "PDV não encontrado na gerência selecionada.")
         return redirect("plano_operacao_painel")
 
     contato = ContatoParceiro.objects.filter(
@@ -346,6 +352,9 @@ def plano_operacao_whatsapp(request: HttpRequest) -> HttpResponse:
         messages.error(request, detalhe)
 
     qs = []
+    escopo = (request.POST.get("escopo") or "").strip().lower()
+    if escopo in {"meus", "outros", "todos"}:
+        qs.append(f"escopo={escopo}")
     if request.POST.get("situacao"):
         qs.append(f"situacao={request.POST.get('situacao')}")
     if request.POST.get("agrupar"):

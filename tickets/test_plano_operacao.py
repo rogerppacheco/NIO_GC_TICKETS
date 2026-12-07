@@ -365,6 +365,8 @@ class PlanoOperacaoTests(TestCase):
     def test_painel_acompanhamento_por_especialista_e_gerencia(self):
         self.spec.perfil_staff.gerencia = "MG Interior"
         self.spec.perfil_staff.save(update_fields=["gerencia"])
+        self.spec_outro.perfil_staff.gerencia = "MG Interior"
+        self.spec_outro.perfil_staff.save(update_fields=["gerencia"])
         ContatoParceiro.objects.create(
             parceiro=self.pdv,
             nome="Empresário Painel",
@@ -378,6 +380,8 @@ class PlanoOperacaoTests(TestCase):
         r = self.client.get(reverse("plano_operacao_painel"))
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Painel do plano de operação")
+        self.assertContains(r, "Meus parceiros")
+        self.assertContains(r, "Outros especialistas")
         self.assertContains(r, "Por especialista")
         self.assertContains(r, "PO100")
         self.assertContains(r, "Completo")
@@ -385,18 +389,53 @@ class PlanoOperacaoTests(TestCase):
         self.assertContains(r, "Agradecer no WPP")
         self.assertNotContains(r, "PDV Fora")
 
-        painel = montar_painel_acompanhamento(self.spec, self.campanha)
+        painel = montar_painel_acompanhamento(self.spec, self.campanha, escopo="meus")
         self.assertEqual(painel["totais"]["pdvs"], 1)
         self.assertEqual(painel["totais"]["completos"], 1)
         self.assertEqual(painel["por_especialista"][0]["nome"], "Spec")
         self.assertEqual(painel["por_especialista"][0]["linhas"][0]["pdv"], "PO100")
         self.assertEqual(painel["por_gerencia"][0]["nome"], "MG Interior")
 
-        r2 = self.client.get(reverse("plano_operacao_painel") + "?agrupar=gerencia")
+        outros = montar_painel_acompanhamento(self.spec, self.campanha, escopo="outros")
+        self.assertEqual(outros["totais"]["pdvs"], 1)
+        self.assertEqual(outros["linhas"][0]["pdv"], "PO999")
+        self.assertEqual(outros["por_especialista"][0]["nome"], "Outro")
+
+        todos = montar_painel_acompanhamento(self.spec, self.campanha, escopo="todos")
+        self.assertEqual(todos["totais"]["pdvs"], 2)
+        self.assertEqual({r["pdv"] for r in todos["linhas"]}, {"PO100", "PO999"})
+
+        r_outros = self.client.get(reverse("plano_operacao_painel") + "?escopo=outros")
+        self.assertEqual(r_outros.status_code, 200)
+        self.assertContains(r_outros, "PDV Fora")
+        self.assertContains(r_outros, "PO999")
+        self.assertNotContains(r_outros, "PO100")
+
+        r2 = self.client.get(
+            reverse("plano_operacao_painel") + "?agrupar=gerencia&escopo=todos"
+        )
         self.assertEqual(r2.status_code, 200)
         self.assertContains(r2, "MG Interior")
         self.assertContains(r2, "Por gerência")
         self.assertContains(r2, "Agradecer no WPP")
+        self.assertContains(r2, "PO100")
+        self.assertContains(r2, "PO999")
+
+        # PDV de outra gerência não entra mesmo em "todos"
+        spec_ext = get_user_model().objects.create_user(
+            "po-spec-ext", password="senha-ok-1234", first_name="Externo"
+        )
+        PerfilStaff.objects.create(
+            user=spec_ext,
+            papel=PerfilStaff.Papel.ESPECIALISTA,
+            gerencia="SP Capital",
+        )
+        Parceiro.objects.create(
+            codigo_pdv="PO777", nome="PDV Outra Gerência", especialista=spec_ext
+        )
+        todos2 = montar_painel_acompanhamento(self.spec, self.campanha, escopo="todos")
+        self.assertEqual(todos2["totais"]["pdvs"], 2)
+        self.assertNotIn("PO777", {r["pdv"] for r in todos2["linhas"]})
 
     def test_mensagens_whatsapp_e_escolha_empresario(self):
         ContatoParceiro.objects.create(
