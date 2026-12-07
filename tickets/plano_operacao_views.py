@@ -16,12 +16,17 @@ from tickets.plano_operacao_service import (
     CHECKPOINT_COLS,
     CHECKPOINT_LINHAS,
     REFORCO_ITENS,
+    SITUACAO_COMPLETO,
+    SITUACAO_PARCIAL,
+    SITUACAO_ZERADO,
+    agregar_grupo_painel,
     aplicar_campos_equipe,
     aplicar_campos_parceiro,
     campanha_ativa,
     chave_data,
     contagens_status,
     exportar_excel,
+    montar_painel_acompanhamento,
     normalizar_acoes,
     pode_gerir_campanha,
     qs_respostas_visiveis,
@@ -205,6 +210,64 @@ def plano_operacao_equipe(request: HttpRequest) -> HttpResponse:
             "status_filtro": status_filtro,
             "q": q,
             "pode_toggle": pode_gerir_campanha(request.user),
+        },
+    )
+
+
+@login_required
+def plano_operacao_painel(request: HttpRequest) -> HttpResponse:
+    """Acompanhamento de preenchimento: totais, especialista e gerência."""
+    if not tem_acesso_interno(request.user):
+        raise Http404()
+
+    campanha = campanha_ativa() or CampanhaFormulario.objects.order_by("-data_inicio").first()
+    if not campanha:
+        return render(
+            request,
+            "tickets/plano_operacao/painel.html",
+            {"campanha": None, "painel": None},
+        )
+
+    situacao = (request.GET.get("situacao") or "").strip().lower()
+    if situacao not in {SITUACAO_ZERADO, SITUACAO_PARCIAL, SITUACAO_COMPLETO}:
+        situacao = ""
+    q = (request.GET.get("q") or "").strip()
+    agrupar = (request.GET.get("agrupar") or "especialista").strip().lower()
+    if agrupar not in {"especialista", "gerencia"}:
+        agrupar = "especialista"
+
+    painel = montar_painel_acompanhamento(request.user, campanha)
+    linhas = painel["linhas"]
+    if situacao:
+        linhas = [r for r in linhas if r["situacao"] == situacao]
+    if q:
+        ql = q.casefold()
+        linhas = [
+            r
+            for r in linhas
+            if ql in r["pdv"].casefold()
+            or ql in r["nome"].casefold()
+            or ql in r["especialista"].casefold()
+            or ql in (r["gerencia"] or "").casefold()
+        ]
+    if agrupar == "gerencia":
+        grupos = agregar_grupo_painel(linhas, "gerencia", "Sem gerência")
+    else:
+        grupos = agregar_grupo_painel(linhas, "especialista", "Sem especialista")
+    painel = {
+        **painel,
+        "linhas": linhas,
+        "grupos": grupos,
+    }
+    return render(
+        request,
+        "tickets/plano_operacao/painel.html",
+        {
+            "campanha": campanha,
+            "painel": painel,
+            "situacao": situacao,
+            "q": q,
+            "agrupar": agrupar,
         },
     )
 

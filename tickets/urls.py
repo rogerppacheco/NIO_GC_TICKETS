@@ -149,6 +149,11 @@ urlpatterns = [
         name="plano_operacao_equipe",
     ),
     path(
+        "plano-operacao/painel/",
+        plano_operacao_views.plano_operacao_painel,
+        name="plano_operacao_painel",
+    ),
+    path(
         "plano-operacao/formulario/",
         plano_operacao_views.plano_operacao_preview,
         name="plano_operacao_preview",

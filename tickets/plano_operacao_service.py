@@ -314,6 +314,186 @@ def _achatar_acoes(acoes: list | None) -> str:
     return "\n".join(partes)
 
 
+PREENCHIMENTO_CRITERIOS = (
+    ("escala_01_20", "Escala 01–20"),
+    ("metas_01_20", "Vendas 01–20"),
+    ("escala_21_31", "Escala 21–31"),
+    ("metas_21_31", "Vendas 21–31"),
+    ("acoes_01_20", "Ações 01–20"),
+    ("acoes_21_31", "Ações 21–31"),
+    ("responsavel_nome", "Responsável"),
+    ("responsavel_contato", "Telefone"),
+    ("compromisso", "Compromisso"),
+)
+
+SITUACAO_ZERADO = "zerado"
+SITUACAO_PARCIAL = "parcial"
+SITUACAO_COMPLETO = "completo"
+
+
+def _soma_mapa_dias(mapa: dict | None, dias: list[date]) -> int:
+    total = 0
+    for dia in dias:
+        total += int((mapa or {}).get(chave_data(dia), 0) or 0)
+    return total
+
+
+def avaliar_preenchimento(
+    plano: PlanoOperacaoResposta | None, campanha: CampanhaFormulario
+) -> dict[str, Any]:
+    """Percentual e situação com base nos 9 critérios do envio."""
+    dias_a = campanha.datas_01_20()
+    dias_b = campanha.datas_21_31()
+    dias = campanha.datas_operacao()
+    escala = (plano.escala_diaria if plano else None) or {}
+    metas = (plano.metas_vb_du if plano else None) or {}
+
+    checks = {
+        "escala_01_20": _grade_tem_valor(escala, dias_a),
+        "metas_01_20": _grade_tem_valor(metas, dias_a),
+        "escala_21_31": _grade_tem_valor(escala, dias_b),
+        "metas_21_31": _grade_tem_valor(metas, dias_b),
+        "acoes_01_20": any(acao_preenchida(a) for a in ((plano.acoes_01_20 if plano else None) or [])),
+        "acoes_21_31": any(acao_preenchida(a) for a in ((plano.acoes_21_31 if plano else None) or [])),
+        "responsavel_nome": bool(plano and (plano.responsavel_nome or "").strip()),
+        "responsavel_contato": bool(plano and (plano.responsavel_contato or "").strip()),
+        "compromisso": bool(plano and plano.compromisso_confirmado),
+    }
+    feitos = sum(1 for ok in checks.values() if ok)
+    total = len(PREENCHIMENTO_CRITERIOS)
+    pct = int(round(100 * feitos / total)) if total else 0
+    if pct <= 0:
+        situacao = SITUACAO_ZERADO
+    elif pct >= 100:
+        situacao = SITUACAO_COMPLETO
+    else:
+        situacao = SITUACAO_PARCIAL
+
+    return {
+        "checks": checks,
+        "feitos": feitos,
+        "total": total,
+        "pct": pct,
+        "situacao": situacao,
+        "vb_01_20": _soma_mapa_dias(metas, dias_a),
+        "vb_21_31": _soma_mapa_dias(metas, dias_b),
+        "vb_total": _soma_mapa_dias(metas, dias),
+        "vend_01_20": _soma_mapa_dias(escala, dias_a),
+        "vend_21_31": _soma_mapa_dias(escala, dias_b),
+        "vend_total": _soma_mapa_dias(escala, dias),
+        "compromisso": bool(plano and plano.compromisso_confirmado),
+        "status": plano.status if plano else "",
+        "status_label": plano.get_status_display() if plano else "Não iniciado",
+        "plano_id": plano.pk if plano else None,
+        "atualizado_em": plano.atualizado_em if plano else None,
+        "enviado_em": plano.enviado_em if plano else None,
+    }
+
+
+def _nome_usuario(user) -> str:
+    if not user:
+        return "Sem especialista"
+    nome = (user.get_full_name() or "").strip()
+    return nome or user.username
+
+
+def agregar_grupo_painel(linhas: list[dict], chave: str, titulo: str) -> list[dict]:
+    grupos: dict[str, dict] = {}
+    for row in linhas:
+        nome = row.get(chave) or titulo
+        g = grupos.get(nome)
+        if not g:
+            g = {
+                "nome": nome,
+                "pdvs": 0,
+                "zerados": 0,
+                "parciais": 0,
+                "completos": 0,
+                "compromissos": 0,
+                "pct_soma": 0,
+                "vb_total": 0,
+                "vend_total": 0,
+                "linhas": [],
+            }
+            grupos[nome] = g
+        g["pdvs"] += 1
+        g["pct_soma"] += row["pct"]
+        g["vb_total"] += row["vb_total"]
+        g["vend_total"] += row["vend_total"]
+        g["linhas"].append(row)
+        if row["situacao"] == SITUACAO_ZERADO:
+            g["zerados"] += 1
+        elif row["situacao"] == SITUACAO_COMPLETO:
+            g["completos"] += 1
+        else:
+            g["parciais"] += 1
+        if row["compromisso"]:
+            g["compromissos"] += 1
+
+    out = []
+    for g in grupos.values():
+        g["pct_medio"] = int(round(g["pct_soma"] / g["pdvs"])) if g["pdvs"] else 0
+        del g["pct_soma"]
+        out.append(g)
+    out.sort(key=lambda item: (-item["pct_medio"], item["nome"].casefold()))
+    return out
+
+
+def montar_painel_acompanhamento(user, campanha: CampanhaFormulario) -> dict[str, Any]:
+    """PDVs visíveis + preenchimento, agrupados por especialista e gerência."""
+    from tickets.acesso import gerencia_de, parceiros_visiveis
+
+    parceiros = list(
+        parceiros_visiveis(user)
+        .filter(ativo=True)
+        .select_related("especialista", "especialista__perfil_staff")
+        .order_by("nome")
+    )
+    planos = {
+        p.parceiro_id: p
+        for p in PlanoOperacaoResposta.objects.filter(
+            campanha=campanha, parceiro_id__in=[x.pk for x in parceiros]
+        ).select_related("parceiro", "parceiro__especialista")
+    }
+
+    linhas: list[dict] = []
+    for pdv in parceiros:
+        plano = planos.get(pdv.pk)
+        avaliacao = avaliar_preenchimento(plano, campanha)
+        esp = pdv.especialista
+        linhas.append(
+            {
+                "parceiro_id": pdv.pk,
+                "pdv": pdv.codigo_pdv,
+                "nome": pdv.nome,
+                "especialista": _nome_usuario(esp),
+                "especialista_id": esp.id if esp else None,
+                "gerencia": gerencia_de(esp) if esp else "Sem gerência",
+                **avaliacao,
+            }
+        )
+
+    totais = {
+        "pdvs": len(linhas),
+        "zerados": sum(1 for r in linhas if r["situacao"] == SITUACAO_ZERADO),
+        "parciais": sum(1 for r in linhas if r["situacao"] == SITUACAO_PARCIAL),
+        "completos": sum(1 for r in linhas if r["situacao"] == SITUACAO_COMPLETO),
+        "compromissos": sum(1 for r in linhas if r["compromisso"]),
+        "pct_medio": int(round(sum(r["pct"] for r in linhas) / len(linhas))) if linhas else 0,
+        "vb_total": sum(r["vb_total"] for r in linhas),
+        "vb_01_20": sum(r["vb_01_20"] for r in linhas),
+        "vb_21_31": sum(r["vb_21_31"] for r in linhas),
+        "vend_total": sum(r["vend_total"] for r in linhas),
+    }
+    linhas.sort(key=lambda r: (r["situacao"] != SITUACAO_ZERADO, r["pct"], r["nome"].casefold()))
+    return {
+        "totais": totais,
+        "por_especialista": agregar_grupo_painel(linhas, "especialista", "Sem especialista"),
+        "por_gerencia": agregar_grupo_painel(linhas, "gerencia", "Sem gerência"),
+        "linhas": linhas,
+    }
+
+
 def exportar_excel(respostas: list[PlanoOperacaoResposta], campanha: CampanhaFormulario) -> HttpResponse:
     wb = Workbook()
     ws = wb.active

@@ -14,7 +14,8 @@
   </div>
   <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-start">
     {% if campanha %}
-      <a class="btn btn-primary" href="{% url 'plano_operacao_preview' %}">Ver formulário</a>
+      <a class="btn btn-primary" href="{% url 'plano_operacao_painel' %}">Painel de acompanhamento</a>
+      <a class="btn btn-secondary" href="{% url 'plano_operacao_preview' %}">Ver formulário</a>
       <a class="btn btn-secondary" href="{% url 'plano_operacao_export' %}">Exportar Excel</a>
     {% endif %}
     {% if pode_toggle and campanha %}

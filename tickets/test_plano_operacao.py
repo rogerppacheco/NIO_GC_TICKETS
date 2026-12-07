@@ -17,7 +17,15 @@ from tickets.models import (
     PerfilStaff,
     PlanoOperacaoResposta,
 )
-from tickets.plano_operacao_service import SLUG_DEZ_2026, chave_data
+from tickets.plano_operacao_service import (
+    SLUG_DEZ_2026,
+    SITUACAO_COMPLETO,
+    SITUACAO_PARCIAL,
+    SITUACAO_ZERADO,
+    avaliar_preenchimento,
+    chave_data,
+    montar_painel_acompanhamento,
+)
 
 
 class PlanoOperacaoTests(TestCase):
@@ -126,7 +134,7 @@ class PlanoOperacaoTests(TestCase):
         r = self.client.get(reverse("portal_inicio"))
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Planos de operação")
-        self.assertContains(r, reverse("plano_operacao_equipe"))
+        self.assertContains(r, reverse("plano_operacao_painel"))
 
     def test_equipe_ve_previa_do_formulario(self):
         self.client.force_login(self.spec)
@@ -324,6 +332,56 @@ class PlanoOperacaoTests(TestCase):
         self.assertNotContains(r, "PDV Fora")
         r2 = self.client.get(reverse("plano_operacao_detalhe", args=[plano.pk]))
         self.assertEqual(r2.status_code, 404)
+
+    def test_avaliar_preenchimento_zerado_parcial_completo(self):
+        self.assertEqual(
+            avaliar_preenchimento(None, self.campanha)["situacao"],
+            SITUACAO_ZERADO,
+        )
+        plano = PlanoOperacaoResposta.objects.create(
+            campanha=self.campanha,
+            parceiro=self.pdv,
+            status=PlanoOperacaoResposta.Status.RASCUNHO,
+            escala_diaria={chave_data(self.campanha.data_inicio): 2},
+            metas_vb_du={chave_data(self.campanha.data_inicio): 4},
+        )
+        parcial = avaliar_preenchimento(plano, self.campanha)
+        self.assertEqual(parcial["situacao"], SITUACAO_PARCIAL)
+        self.assertTrue(0 < parcial["pct"] < 100)
+
+        self._login_pdv()
+        self.client.post(reverse("plano_operacao_parceiro"), self._payload_completo())
+        plano.refresh_from_db()
+        completo = avaliar_preenchimento(plano, self.campanha)
+        self.assertEqual(completo["situacao"], SITUACAO_COMPLETO)
+        self.assertEqual(completo["pct"], 100)
+        self.assertEqual(completo["vb_total"], 5 * 31)
+
+    def test_painel_acompanhamento_por_especialista_e_gerencia(self):
+        self.spec.perfil_staff.gerencia = "MG Interior"
+        self.spec.perfil_staff.save(update_fields=["gerencia"])
+        self._login_pdv()
+        self.client.post(reverse("plano_operacao_parceiro"), self._payload_completo())
+
+        self.client.force_login(self.spec)
+        r = self.client.get(reverse("plano_operacao_painel"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Painel do plano de operação")
+        self.assertContains(r, "Por especialista")
+        self.assertContains(r, "PO100")
+        self.assertContains(r, "Completo")
+        self.assertNotContains(r, "PDV Fora")
+
+        painel = montar_painel_acompanhamento(self.spec, self.campanha)
+        self.assertEqual(painel["totais"]["pdvs"], 1)
+        self.assertEqual(painel["totais"]["completos"], 1)
+        self.assertEqual(painel["por_especialista"][0]["nome"], "Spec")
+        self.assertEqual(painel["por_gerencia"][0]["nome"], "MG Interior")
+
+        r2 = self.client.get(reverse("plano_operacao_painel") + "?agrupar=gerencia")
+        self.assertEqual(r2.status_code, 200)
+        self.assertContains(r2, "MG Interior")
+        self.assertContains(r2, "Por gerência")
 
     def test_gestor_toggle_e_export(self):
         PlanoOperacaoResposta.objects.create(
