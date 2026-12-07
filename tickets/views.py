@@ -184,12 +184,13 @@ class StaffLoginView(LoginView):
         return super().form_invalid(form)
 
     def get_success_url(self):
+        from .middleware import next_seguro_pos_login
         from .seguranca import deve_trocar_senha
 
         user = self.request.user
         if deve_trocar_senha(user):
             return reverse("senha_trocar")
-        proximo = self.get_redirect_url()
+        proximo = next_seguro_pos_login(self.get_redirect_url())
         if proximo:
             return proximo
         return destino_pos_login(user)
@@ -236,9 +237,7 @@ def home(request: HttpRequest) -> HttpResponse:
 def session_keep_alive(request: HttpRequest) -> HttpResponse:
     """Ping leve: mantém a sessão (middleware atualiza `_last_activity`)."""
     if not request.user.is_authenticated:
-        from .middleware import _redir
-
-        return _redir(request, "login")
+        return HttpResponse(status=401, content=b"expired")
     return HttpResponse(status=200, content=b"ok")
 
 

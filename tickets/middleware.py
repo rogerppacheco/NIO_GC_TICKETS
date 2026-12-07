@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from django.contrib.auth import logout
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
@@ -17,6 +19,14 @@ LIVRE_PREFIXOS = (
     "/media/",
     "/consultas/",
     "/webhooks/",  # n8n / integrações (auth por token próprio)
+)
+
+# Endpoints técnicos: não devem virar ?next= após o login (ex.: ping da sessão).
+SEM_NEXT_PREFIXOS = (
+    "/session/keep-alive",
+    "/static/",
+    "/media/",
+    "/webhooks/",
 )
 
 PORTAL_PREFIXOS = (
@@ -43,11 +53,36 @@ def _eh_htmx(request: HttpRequest) -> bool:
     return (request.headers.get("HX-Request") or "").lower() in {"true", "1"}
 
 
+def _eh_ajax(request: HttpRequest) -> bool:
+    if _eh_htmx(request):
+        return True
+    xrw = (request.headers.get("X-Requested-With") or "").lower()
+    return xrw in {"xmlhttprequest", "htmx"}
+
+
+def next_seguro_pos_login(path: str | None) -> str | None:
+    """Só devolve paths de página real; ignora keep-alive e lixo de ping/AJAX."""
+    bruto = (path or "").strip()
+    if not bruto or bruto in {"/", ""}:
+        return None
+    if "://" in bruto or bruto.startswith("//"):
+        return None
+    caminho = bruto.split("?", 1)[0].split("#", 1)[0]
+    if not caminho.startswith("/"):
+        return None
+    if any(caminho.startswith(p) for p in SEM_NEXT_PREFIXOS):
+        return None
+    if caminho.startswith("/login"):
+        return None
+    return bruto
+
+
 def _redir(request: HttpRequest, view_name: str, *, next_path: str | None = None) -> HttpResponse:
     """Redirect clássico; em HTMX usa HX-Redirect (evita 302 que quebra o swap)."""
     url = reverse(view_name)
-    if next_path and view_name == "login":
-        url = f"{url}?next={next_path}"
+    seguro = next_seguro_pos_login(next_path) if view_name == "login" else None
+    if seguro:
+        url = f"{url}?next={quote(seguro, safe='/?=&')}"
     if _eh_htmx(request):
         resp = HttpResponse(status=204)
         resp["HX-Redirect"] = url
@@ -72,6 +107,11 @@ class AcessoInternoMiddleware:
         if not autenticado:
             if _livre(path) or path in {"/", ""}:
                 return self.get_response(request)
+            # Ping da sessão: 401 sem ?next= (evita cair na tela "ok" após relogar).
+            if path.startswith("/session/keep-alive"):
+                if _eh_ajax(request):
+                    return HttpResponse(status=401, content=b"expired")
+                return _redir(request, "login")
             login_url = reverse("login")
             if path != login_url:
                 return _redir(request, "login", next_path=path)

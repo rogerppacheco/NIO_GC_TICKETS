@@ -131,12 +131,14 @@
        hx-get="{% url 'session_keep_alive' %}"
        hx-trigger="every 300s"
        hx-swap="none"
+       hx-on::response-error="if (event.detail.xhr && event.detail.xhr.status === 401) window.location.href = '{% url 'login' %}'"
        hidden
        aria-hidden="true"></div>
   <script>
     (function () {
       /* Fallback fetch se HTMX não carregar; respeita aba em background. */
       var url = "{% url 'session_keep_alive' %}";
+      var loginUrl = "{% url 'login' %}";
       var INTERVALO = 300000;
       setInterval(function () {
         if (document.visibilityState === "hidden") return;
@@ -144,7 +146,7 @@
         fetch(url, { credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } })
           .then(function (r) {
             if (r.status === 401 || r.status === 403) {
-              window.location.href = "{% url 'login' %}";
+              window.location.href = loginUrl;
             }
           })
           .catch(function () {});
