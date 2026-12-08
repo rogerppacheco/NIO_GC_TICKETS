@@ -4490,6 +4490,48 @@ class GestaoEscopoTests(TestCase):
         outros = self.client.get(reverse("gestao_capilaridade") + "?escopo=outros")
         self.assertContains(outros, "PDV Diego")
 
+    def test_fpd_escopo_outros_respeita_gerencia(self):
+        """Outros no FPD deve listar só a gerência (não a base nacional inteira)."""
+        from gestao.models import LoteImportacao, RelatorioFPD
+
+        self.spec.perfil_staff.gerencia = "MG INTERIOR"
+        self.spec.perfil_staff.save(update_fields=["gerencia"])
+        self.outro.perfil_staff.gerencia = "MG INTERIOR"
+        self.outro.perfil_staff.save(update_fields=["gerencia"])
+        User = get_user_model()
+        outra_ger = User.objects.create_user(
+            "outraesc", "oa@x.com", "x", is_staff=True, first_name="Ana"
+        )
+        PerfilStaff.objects.create(
+            user=outra_ger, papel=PerfilStaff.Papel.ESPECIALISTA, gerencia="MG METROPOLITANA"
+        )
+        pdv_outra = Parceiro.objects.create(
+            codigo_pdv="s3", nome="PDV Ana Metro", especialista=outra_ger
+        )
+        lote = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="f.xlsx", ok=True)
+        for pdv, msg in (
+            (self.pdv_spec, "CARD CARLA FPD"),
+            (self.pdv_outro, "CARD DIEGO FPD"),
+            (pdv_outra, "CARD ANA FPD"),
+        ):
+            RelatorioFPD.objects.create(
+                lote=lote,
+                parceiro=pdv,
+                pdv_nome=pdv.nome,
+                indicador="FPD",
+                segmento="todos",
+                percentual=20,
+                total_faturas=10,
+                total_abertas=2,
+                mensagem=msg,
+            )
+        self.client.force_login(self.spec)
+        outros = self.client.get(reverse("gestao_fpd") + "?escopo=outros")
+        self.assertEqual(outros.status_code, 200)
+        self.assertContains(outros, "CARD DIEGO FPD")
+        self.assertNotContains(outros, "CARD CARLA FPD")
+        self.assertNotContains(outros, "CARD ANA FPD")
+
     def test_gestor_com_gerencia_so_ve_a_sua(self):
         self.spec.perfil_staff.gerencia = "MG INTERIOR"
         self.spec.perfil_staff.save(update_fields=["gerencia"])

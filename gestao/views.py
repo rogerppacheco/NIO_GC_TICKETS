@@ -1569,16 +1569,12 @@ def fpd_view(request: HttpRequest) -> HttpResponse:
 
 
 def _parceiros_fpd(request):
-    """Para o FPD, permitimos ver todos os parceiros independente da gerência, para comparar FPD entre gerências."""
-    from tickets.acesso import escopo_gestao
-    from tickets.models import Parceiro
-    escopo = escopo_gestao(request)
-    qs = Parceiro.objects.filter(ativo=True).select_related("especialista", "especialista__perfil_staff")
-    if escopo == "todos":
-        return qs.order_by("nome")
-    elif escopo == "outros":
-        return qs.exclude(especialista=request.user).order_by("nome")
-    return qs.filter(especialista=request.user).order_by("nome")
+    """FPD usa o mesmo recorte Meus/Outros/Todos da Gestão (filtrado por gerência).
+
+    Antes carregava todos os PDVs do sistema em ``escopo=outros``, o que com a
+    base nacional estourava memória/timeout (500) ao montar os RelatorioFPD.
+    """
+    return parceiros_gestao(request.user, escopo_gestao(request))
 
 
 def _render_fpd(request, form=None) -> HttpResponse:
@@ -1671,21 +1667,22 @@ def _render_fpd(request, form=None) -> HttpResponse:
         col_gerencia = None
         
         for r in visiveis_rel:
-            esp = r.parceiro.especialista
+            esp = r.parceiro.especialista if r.parceiro_id else None
             if agrupamento == "especialista":
-                chave = esp.get_full_name() if esp else (esp.username if esp else "Sem Especialista")
+                chave = ((esp.get_full_name() or esp.username) if esp else "") or "Sem Especialista"
             else:
+                detalhes = r.detalhes or {}
                 if col_gerencia is None:
-                    cols = r.detalhes.get("base_colunas", [])
+                    cols = detalhes.get("base_colunas", []) or []
                     for c in cols:
                         if c.upper() in ("GERENCIA", "GERÊNCIA", "NM_GC", "NOME_GC"):
                             col_gerencia = c
                             break
                     if col_gerencia is None:
                         col_gerencia = "_not_found"
-                
-                if col_gerencia != "_not_found" and "base" in r.detalhes and r.detalhes["base"]:
-                    chave = str(r.detalhes["base"][0].get(col_gerencia, "Sem Gerência")).strip()
+
+                if col_gerencia != "_not_found" and detalhes.get("base"):
+                    chave = str(detalhes["base"][0].get(col_gerencia, "Sem Gerência")).strip()
                     if not chave or chave.lower() == "nan":
                         chave = "Sem Gerência"
                 else:
