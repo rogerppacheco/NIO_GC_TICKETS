@@ -19,7 +19,7 @@ from gestao.models import (
     RelatorioFPD,
     VendaOSAB,
 )
-from gestao.parceiros import resolver_parceiro_id
+from gestao.parceiros import normalizar_pdv, resolver_parceiro_id
 from gestao.periodo import periodo_ativo, salvar_periodo
 from gestao.pipelines.churn import processar_churn
 from gestao.pipelines.fpd import processar_fpd
@@ -133,6 +133,8 @@ class ParceiroMatchTests(TestCase):
         self.assertEqual(classif["faltando"], [])
 
     def test_alias_acm_comercio_para_suporte_smart(self):
+        from gestao.parceiros import nomes_osab_equivalentes
+
         suporte = Parceiro.objects.create(codigo_pdv="sup", nome="SUPORTE SMART")
         self.assertEqual(resolver_parceiro_id("SUPORTE SMART"), suporte.id)
         self.assertEqual(resolver_parceiro_id("ACM COMERCIO"), suporte.id)
@@ -142,6 +144,9 @@ class ParceiroMatchTests(TestCase):
             ),
             suporte.id,
         )
+        eqs = {normalizar_pdv(n) for n in nomes_osab_equivalentes("SUPORTE SMART")}
+        self.assertIn(normalizar_pdv("ACM COMERCIO"), eqs)
+        self.assertIn(normalizar_pdv("SUPORTE SMART"), eqs)
 
 
 class SysmapImportTests(TestCase):
@@ -808,6 +813,42 @@ class OsabCapilaridadeTests(TestCase):
         )
         chaves = {l["matricula_vendedor"] for l in linhas_capilaridade_pdv(pdv_kk)}
         self.assertIn("TT815070", chaves)
+
+    def test_capilaridade_suporte_smart_ve_vendas_acm_comercio(self):
+        """OSAB grava ACM COMERCIO; cadastro NIO é SUPORTE SMART — capilaridade deve casar."""
+        from gestao.pipelines.osab import linhas_capilaridade_pdv
+        from gestao.relatorios import montar_mascara_pdv
+
+        suporte = Parceiro.objects.create(codigo_pdv="sup", nome="SUPORTE SMART")
+        CadastroTerceiro.objects.create(
+            chave_acesso="TT837391",
+            nome_terceiro="ALEXANDRE PEREIRA",
+            razao_social="SUPORTE SMART",
+            parceiro=suporte,
+            cargo_funcao="VENDEDOR",
+            situacao_empresa="Ativo",
+            situacao_funcional="Ativo",
+            situacao_contrato="Alocado",
+            ativo=True,
+        )
+        venda_recente = timezone.now() - timedelta(days=2)
+        VendaOSAB.objects.create(
+            pedido="P-ACM-1",
+            pdv_nome="ACM COMERCIO",
+            parceiro=suporte,
+            matricula_vendedor="TT837391",
+            nome_vendedor="ALEXANDRE PEREIRA",
+            data_abertura=venda_recente,
+            situacao="Concluído",
+        )
+        linhas = linhas_capilaridade_pdv(suporte)
+        alex = next(l for l in linhas if l["matricula_vendedor"] == "TT837391")
+        self.assertFalse(alex["sem_venda_osab"])
+        self.assertEqual(alex["status"], "Ativo")
+        mascara = montar_mascara_pdv(suporte, venda_recente.year, venda_recente.month)
+        self.assertIn("Capilaridade com vendas", mascara)
+        self.assertIn("TT837391", mascara)
+        self.assertNotIn("TT837391 · ALEXANDRE PEREIRA · sem vendas", mascara)
 
     def test_vendedor_sem_osab_continua_por_razao_social(self):
         from gestao.pipelines.osab import linhas_capilaridade_pdv

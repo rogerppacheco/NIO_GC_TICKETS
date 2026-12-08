@@ -53,15 +53,17 @@ def _linha_tt(matricula, dias, ultima, nome: str = "") -> str:
 
 
 def resumir_auditoria(parceiro: Parceiro, ano: int, mes: int) -> dict:
-    from django.db.models import Count
+    from django.db.models import Count, Q
+
     from .models import VendaOSAB
+    from .parceiros import nomes_osab_equivalentes
 
     mapa = mapa_terceiros_por_chave()
     data_ref = data_ref_capilaridade()
     ultimas = ultimas_vendas_pdv(parceiro.nome)
     vendas = (
         VendaOSAB.objects.filter(
-            pdv_nome=parceiro.nome,
+            Q(parceiro_id=parceiro.id) | Q(pdv_nome__in=nomes_osab_equivalentes(parceiro.nome)),
             data_abertura__year=ano,
             data_abertura__month=mes,
         )
@@ -107,16 +109,17 @@ def resumir_auditoria(parceiro: Parceiro, ano: int, mes: int) -> dict:
 
 def resumir_desativados_com_venda(parceiro: Parceiro, ano: int, mes: int) -> list[dict]:
     """TTs inelegíveis no Sysmap (desativada/desalocada) com venda OSAB no mês."""
-    from django.db.models import Count
+    from django.db.models import Count, Q
 
     from .models import VendaOSAB
+    from .parceiros import nomes_osab_equivalentes
 
     mapa = mapa_terceiros_por_chave()
     data_ref = data_ref_capilaridade()
     ultimas = ultimas_vendas_pdv(parceiro.nome)
     vendas = (
         VendaOSAB.objects.filter(
-            pdv_nome=parceiro.nome,
+            Q(parceiro_id=parceiro.id) | Q(pdv_nome__in=nomes_osab_equivalentes(parceiro.nome)),
             data_abertura__year=ano,
             data_abertura__month=mes,
         )

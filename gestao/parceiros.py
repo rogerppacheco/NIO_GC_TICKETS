@@ -125,6 +125,27 @@ def mapa_nome_parceiro() -> dict[str, int]:
     return {p.nome: p.id for p in Parceiro.objects.filter(ativo=True)}
 
 
+def nomes_osab_equivalentes(nome: str) -> list[str]:
+    """Nome do PDV + aliases bidirecionais (ex.: ACM COMERCIO ↔ SUPORTE SMART).
+
+    Usado na capilaridade/auditoria: a OSAB pode gravar o nome antigo enquanto o
+    cadastro NIO já usa o nome novo.
+    """
+    bruto = str(nome or "").strip()
+    if not bruto:
+        return []
+    norm = normalizar_pdv(bruto)
+    # norm → forma a consultar (preserva grafia do input e dos aliases)
+    vistos: dict[str, str] = {norm: bruto}
+    for alias, canonico in RAZAO_ALIASES_PDV.items():
+        alias_n = normalizar_pdv(alias)
+        canon_n = normalizar_pdv(canonico)
+        if norm in {alias_n, canon_n}:
+            vistos.setdefault(alias_n, alias)
+            vistos.setdefault(canon_n, canonico)
+    return list(vistos.values())
+
+
 _NOMES_VAZIOS = {"", "NAN", "NONE", "NAT", "-"}
 
 

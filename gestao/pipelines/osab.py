@@ -21,7 +21,12 @@ from ..models import (
     PoliticaComissao,
     VendaOSAB,
 )
-from ..parceiros import indice_parceiros, resolver_parceiro_id, sincronizar_parceiros_osab
+from ..parceiros import (
+    indice_parceiros,
+    nomes_osab_equivalentes,
+    resolver_parceiro_id,
+    sincronizar_parceiros_osab,
+)
 from ..periodo import anomes, hoje
 from ..terceiros import (
     CARGOS_AUDITORIA_DEDICADOS,
@@ -82,6 +87,7 @@ def data_ref_capilaridade() -> datetime:
 def persistir_vendas_osab(df: pd.DataFrame, indice=None, lote=None) -> dict:
     if indice is None:
         indice = indice_parceiros()
+    nome_por_id = {pid: nome_cad for pid, nome_cad, *_ in indice}
     _atualizar_progresso_osab(lote, 10, "Normalizando planilha…")
     trabalho = normalizar_osab(df)
     col_pedido = resolver_coluna(trabalho, ALIASES_PEDIDO)
@@ -152,12 +158,16 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None, lote=None) -> dict:
         if not pedido or dt_ref is None:
             continue
         pdv_nome = texto(row.get("DESCRICAO"), 150)
+        parceiro_id = resolver_parceiro_id(pdv_nome, indice)
+        # Grava o nome canônico do cadastro (ACM COMERCIO → SUPORTE SMART).
+        if parceiro_id is not None and parceiro_id in nome_por_id:
+            pdv_nome = nome_por_id[parceiro_id]
         dados = {
             "dt_ref": dt_ref,
             "matricula_vendedor": texto(row.get("MATRICULA_VENDEDOR"), 100),
             "nome_vendedor": texto(row.get("NOME_VENDEDOR"), 200),
             "pdv_nome": pdv_nome,
-            "parceiro_id": resolver_parceiro_id(pdv_nome, indice),
+            "parceiro_id": parceiro_id,
             "data_abertura": as_aware(row.get("DATA_ABERTURA")),
             "data_fechamento": as_aware(row.get("DATA_FECHAMENTO")),
             "situacao": texto(row.get("SITUACAO"), 200),
@@ -285,21 +295,68 @@ def ultimas_vendas_pdv(pdv_nome: str) -> dict[str, datetime]:
     return ultimas_vendas_multiplos_pdvs([pdv_nome]).get(pdv_nome, {})
 
 
+def _mesclar_ultima(
+    destino: dict[str, datetime], chave: str, quando: datetime
+) -> None:
+    prev = destino.get(chave)
+    if prev is None or quando > prev:
+        destino[chave] = quando
+
+
 def ultimas_vendas_multiplos_pdvs(pdv_nomes: list[str]) -> dict[str, dict[str, datetime]]:
-    """Última venda por TT, agrupada por PDV — uma query para o lote."""
-    resultado: dict[str, dict[str, datetime]] = {nome: {} for nome in pdv_nomes}
-    if not pdv_nomes:
+    """Última venda por TT, agrupada por PDV — uma query para o lote.
+
+    Inclui aliases (ACM COMERCIO ↔ SUPORTE SMART) e vendas ligadas por
+    ``parceiro_id``, para a capilaridade não zerar quando a OSAB grava o nome antigo.
+    """
+    pedidos = [n for n in pdv_nomes if (n or "").strip()]
+    resultado: dict[str, dict[str, datetime]] = {nome: {} for nome in pedidos}
+    if not pedidos:
         return resultado
+
+    # nome pedido → todos os pdv_nome equivalentes a consultar
+    equivalentes_por_pedido: dict[str, list[str]] = {
+        nome: nomes_osab_equivalentes(nome) for nome in pedidos
+    }
+    # pdv_nome na base → nomes pedidos que devem receber essa venda
+    nome_base_para_pedidos: dict[str, list[str]] = {}
+    for pedido, alts in equivalentes_por_pedido.items():
+        for alt in alts:
+            nome_base_para_pedidos.setdefault(alt, []).append(pedido)
+
+    todos_nomes = list(nome_base_para_pedidos.keys())
+    indice = indice_parceiros()
+    id_para_pedidos: dict[int, list[str]] = {}
+    for nome in pedidos:
+        pid = resolver_parceiro_id(nome, indice)
+        if pid is not None:
+            id_para_pedidos.setdefault(pid, []).append(nome)
+    parceiro_ids = set(id_para_pedidos)
+
+    filtro = Q(pdv_nome__in=todos_nomes)
+    if parceiro_ids:
+        filtro |= Q(parceiro_id__in=parceiro_ids)
+
     qs = (
-        VendaOSAB.objects.filter(pdv_nome__in=pdv_nomes, data_abertura__isnull=False)
+        VendaOSAB.objects.filter(filtro, data_abertura__isnull=False)
         .exclude(matricula_vendedor="")
-        .values("pdv_nome", "matricula_vendedor")
+        .values("pdv_nome", "parceiro_id", "matricula_vendedor")
         .annotate(ultima=Max("data_abertura"))
     )
     for row in qs:
         chave = normalizar_chave_tt(row["matricula_vendedor"])
-        if chave and row["ultima"]:
-            resultado.setdefault(row["pdv_nome"], {})[chave] = row["ultima"]
+        quando = row["ultima"]
+        if not chave or not quando:
+            continue
+        destinos: set[str] = set()
+        for pedido in nome_base_para_pedidos.get(row["pdv_nome"] or "", ()):
+            destinos.add(pedido)
+        pid = row.get("parceiro_id")
+        if pid is not None:
+            for pedido in id_para_pedidos.get(pid, ()):
+                destinos.add(pedido)
+        for pedido in destinos:
+            _mesclar_ultima(resultado.setdefault(pedido, {}), chave, quando)
     return resultado
 
 
@@ -837,7 +894,9 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
         capilaridade = None
         meta_cap = metas_cap.get(parceiro.id)
         if meta_cap and meta_cap.meta_vendedores:
-            ultimas_pdv = ultimas_por_pdv.get(parceiro.nome, {})
+            ultimas_pdv = ultimas_por_pdv.get(pdv_nome) or ultimas_por_pdv.get(
+                parceiro.nome, {}
+            )
             linhas = linhas_capilaridade_pdv(
                 parceiro,
                 mapa=mapa_tt,
