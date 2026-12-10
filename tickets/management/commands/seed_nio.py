@@ -51,19 +51,23 @@ MASCARAS = [
         ),
     },
     {
-        "nome": "Problema Mobilidade 5G — recebimento do Chip",
+        "nome": "Problema Mobilidade 5G",
         "destino": "GC / TI / Mobilidade 5G",
         "tipos": TipoDemanda.MOBILIDADE_5G_CHIP,
         "template": (
-            "*PEDIDO DE AJUDA — PROBLEMA MOBILIDADE 5G — RECEBIMENTO DO CHIP*\n\n"
+            "*{{problema_mobilidade}}*\n\n"
             "*Nome do Gerente de Contas:* {{nome_gc}}\n"
             "*PDV do usuário:* {{pdv}} - {{parceiro}}\n"
+            "*Problema de mobilidade:* {{problema_mobilidade}}\n"
+            "*Protocolo de atendimento do cliente:* {{protocolo_atendimento}}\n"
             "*TT do vendedor:* {{tt_vendedor}}\n"
             "*TT do backoffice de cadastro:* {{tt_backoffice}}\n"
             "*CNPJ/CPF do cliente:* {{documento}}\n"
             "*Número do Pedido (se houver):* {{pedido}}\n"
             "*Contato:* {{contato}}\n"
             "*Endereço de entrega do chip:* {{endereco}}\n"
+            "*Cliente orientado sobre configurações de rede:* {{orientado_config_rede}}\n"
+            "*Cliente orientado sobre configurações de APN:* {{orientado_config_apn}}\n"
             "*Qual etapa do erro:* {{etapa_erro}}\n"
             "*Detalhar o cenário reportado:* {{detalhe_cenario}}\n"
             "*Número do registro do atendimento:* {{numero_registro}}\n\n"

@@ -333,6 +333,26 @@ urlpatterns = [
         views.problema_ti_toggle,
         name="problema_ti_toggle",
     ),
+    path(
+        "problemas-mobilidade/",
+        views.problemas_mobilidade_lista,
+        name="problemas_mobilidade",
+    ),
+    path(
+        "problemas-mobilidade/novo/",
+        views.problema_mobilidade_form,
+        name="problema_mobilidade_novo",
+    ),
+    path(
+        "problemas-mobilidade/<int:pk>/",
+        views.problema_mobilidade_form,
+        name="problema_mobilidade_editar",
+    ),
+    path(
+        "problemas-mobilidade/<int:pk>/toggle/",
+        views.problema_mobilidade_toggle,
+        name="problema_mobilidade_toggle",
+    ),
     path("mascaras/", views.mascaras_lista, name="mascaras"),
     path("mascaras/nova/", views.mascara_form, name="mascara_nova"),
     path("mascaras/<int:pk>/", views.mascara_form, name="mascara_editar"),

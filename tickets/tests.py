@@ -29,6 +29,7 @@ from .models import (
     PerfilStaff,
     Prioridade,
     ProblemaChamadoTI,
+    ProblemaMobilidade,
     Recorrencia,
     StatusTicket,
     Ticket,
@@ -477,6 +478,10 @@ class MatrizOperacaoDemandaTests(TestCase):
         self.assertIn("endereco_completo", cfg["campos"])
         self.assertIn("cep", cfg["obrigatorios"])
         self.assertIn("numero_fachada", cfg["obrigatorios"])
+        self.assertIn("problema_mobilidade", cfg["obrigatorios"])
+        self.assertIn("protocolo_atendimento", cfg["obrigatorios"])
+        self.assertIn("orientado_config_rede", cfg["obrigatorios"])
+        self.assertIn("orientado_config_apn", cfg["obrigatorios"])
         form = TicketCreateForm(
             data={
                 "parceiro": str(self.pdv.pk),
@@ -499,6 +504,10 @@ class MatrizOperacaoDemandaTests(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("cep", form.errors)
         self.assertIn("numero_fachada", form.errors)
+        self.assertIn("problema_mobilidade", form.errors)
+        self.assertIn("protocolo_atendimento", form.errors)
+        self.assertIn("orientado_config_rede", form.errors)
+        self.assertIn("orientado_config_apn", form.errors)
 
     def test_mascara_mobilidade_inclui_endereco_chip(self):
         from tickets.management.commands.seed_nio import MASCARAS
@@ -511,9 +520,18 @@ class MatrizOperacaoDemandaTests(TestCase):
         )
         self.assertIn("Endereço de entrega do chip", template)
         self.assertNotIn("Login BO", template)
+        self.assertTrue(template.startswith("*{{problema_mobilidade}}*"))
+        problema, _ = ProblemaMobilidade.objects.get_or_create(
+            nome="Solicitação de recebimento do Chip",
+            defaults={"ativo": True, "ordem": 10},
+        )
         ticket = Ticket.objects.create(
             parceiro=self.pdv,
             tipo=TipoDemanda.MOBILIDADE_5G_CHIP,
+            problema_mobilidade=problema,
+            protocolo_atendimento="ATD-4455",
+            orientado_config_rede=Recorrencia.SIM,
+            orientado_config_apn=Recorrencia.NAO,
             tt_vendedor="TT1",
             tt_backoffice="TT2",
             endereco_completo="Rua A, 10, Centro, Juiz de Fora - MG, 36000-000",
@@ -523,7 +541,10 @@ class MatrizOperacaoDemandaTests(TestCase):
         )
         texto = render_mascara(Mascara(template=template), ticket)
         self.assertIn("RUA A, 10", texto)
-        self.assertIn("MOBILIDADE 5G", texto)
+        self.assertTrue(texto.startswith("*SOLICITAÇÃO DE RECEBIMENTO DO CHIP*"))
+        self.assertIn("ATD-4455", texto)
+        self.assertIn("SIM", texto)
+        self.assertIn("NÃO", texto)
 
     def test_schema_js_sem_slot_tem_variacao_e_labels(self):
         js = schema_para_js()[TipoDemanda.SEM_SLOT]
@@ -4313,6 +4334,106 @@ class ProblemaChamadoTITests(TestCase):
             ticket,
         )
         self.assertIn("PEDIDO COM BA OCO", texto)
+
+
+@override_settings(STORAGES=STORAGES_TESTE)
+class ProblemaMobilidadeTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.spec = User.objects.create_user(
+            "spec_mob", "spec.mob@x.com", "x", is_staff=True, first_name="Spec"
+        )
+        PerfilStaff.objects.create(user=self.spec, papel=PerfilStaff.Papel.ESPECIALISTA)
+        self.pdv = Parceiro.objects.create(codigo_pdv="MOB1", nome="PDV MOB")
+        self.problema, _ = ProblemaMobilidade.objects.get_or_create(
+            nome="Solicitação de recebimento do Chip",
+            defaults={"ativo": True, "ordem": 10, "criado_por": self.spec},
+        )
+        if not self.problema.ativo:
+            self.problema.ativo = True
+            self.problema.save(update_fields=["ativo"])
+        self.inativo, _ = ProblemaMobilidade.objects.get_or_create(
+            nome="Problema antigo de mobilidade",
+            defaults={"ativo": False, "ordem": 99},
+        )
+        if self.inativo.ativo:
+            self.inativo.ativo = False
+            self.inativo.save(update_fields=["ativo"])
+
+    def _dados(self, **extra):
+        data = {
+            "parceiro": str(self.pdv.pk),
+            "tipo": TipoDemanda.MOBILIDADE_5G_CHIP,
+            "problema_mobilidade": str(self.problema.pk),
+            "protocolo_atendimento": "0800-7788",
+            "tt_vendedor": "TT1",
+            "tt_backoffice": "TT2",
+            "documento_cliente": "12345678901",
+            "solicitante_contato": "61988887777",
+            "cep": "36000000",
+            "numero_fachada": "10",
+            "endereco_completo": "Rua A, 10",
+            "orientado_config_rede": Recorrencia.SIM,
+            "orientado_config_apn": Recorrencia.NAO,
+            "observacoes": "Chip não chegou",
+            "descricao": "Solicitar reenvio do chip",
+        }
+        data.update(extra)
+        return data
+
+    def test_create_salva_problema_protocolo_e_orientacoes(self):
+        form = TicketCreateForm(
+            data=self._dados(),
+            files=MultiValueDict(
+                {
+                    "evidencias": [
+                        SimpleUploadedFile("e.jpeg", b"x", content_type="image/jpeg")
+                    ]
+                }
+            ),
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        ticket = form.save()
+        self.assertEqual(ticket.problema_mobilidade_id, self.problema.pk)
+        self.assertEqual(ticket.protocolo_atendimento, "0800-7788")
+        self.assertEqual(ticket.orientado_config_rede, Recorrencia.SIM)
+        self.assertEqual(ticket.orientado_config_apn, Recorrencia.NAO)
+        qs_ids = list(
+            form.fields["problema_mobilidade"].queryset.values_list("pk", flat=True)
+        )
+        self.assertIn(self.problema.pk, qs_ids)
+        self.assertNotIn(self.inativo.pk, qs_ids)
+
+    def test_especialista_cria_e_desativa_problema(self):
+        self.client.force_login(self.spec)
+        r = self.client.get(reverse("problemas_mobilidade"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Problemas com Mobilidade")
+        r = self.client.post(
+            reverse("problema_mobilidade_novo"),
+            {"nome": "Sem registro na rede", "ordem": "70", "ativo": "on"},
+        )
+        self.assertEqual(r.status_code, 302)
+        criado = ProblemaMobilidade.objects.get(nome="Sem registro na rede")
+        self.assertTrue(criado.ativo)
+        self.assertEqual(criado.criado_por_id, self.spec.pk)
+
+        r = self.client.post(reverse("problema_mobilidade_toggle", args=[criado.pk]))
+        self.assertEqual(r.status_code, 302)
+        criado.refresh_from_db()
+        self.assertFalse(criado.ativo)
+
+    def test_formulario_mostra_imagens_de_orientacao(self):
+        self.client.force_login(self.spec)
+        resp = self.client.get(reverse("ticket_criar"))
+        self.assertEqual(resp.status_code, 200)
+        corpo = resp.content.decode("utf-8")
+        self.assertIn("configuracao-rede.png", corpo)
+        self.assertIn("configuracao-apn.png", corpo)
+        self.assertIn("O cliente foi orientado sobre configurações de rede?", corpo)
+        self.assertIn("O cliente foi orientado sobre configurações de APN?", corpo)
+        self.assertIn("0800 001 1000", corpo)
+        self.assertIn("Problemas com Mobilidade", corpo)
 
 
 @override_settings(STORAGES=STORAGES_TESTE)

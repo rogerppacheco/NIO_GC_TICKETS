@@ -97,6 +97,10 @@ _DEMANDA_COL_SPAN = {
     "endereco_completo": 12,
     "motivo_reparo": 12,
     "problema_ti": 12,
+    "problema_mobilidade": 6,
+    "protocolo_atendimento": 6,
+    "orientado_config_rede": 6,
+    "orientado_config_apn": 6,
     "variacao_sem_slot": 12,
     "evidencias": 12,
 }

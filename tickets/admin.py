@@ -17,6 +17,7 @@ from .models import (
     Parceiro,
     PlanoOperacaoResposta,
     ProblemaChamadoTI,
+    ProblemaMobilidade,
     ParceiroPraca,
     PerfilStaff,
     PlanejamentoSemanalRota,
@@ -119,6 +120,14 @@ class TicketAdmin(admin.ModelAdmin):
         "resposta_salva_em",
         "tempo_retorno_segundos",
     )
+
+
+@admin.register(ProblemaMobilidade)
+class ProblemaMobilidadeAdmin(admin.ModelAdmin):
+    list_display = ("nome", "ordem", "ativo", "criado_por", "criado_em")
+    list_filter = ("ativo",)
+    search_fields = ("nome",)
+    ordering = ("ordem", "nome")
 
 
 @admin.register(ProblemaChamadoTI)

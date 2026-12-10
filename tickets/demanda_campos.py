@@ -112,8 +112,10 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
         ],
     },
     TipoDemanda.MOBILIDADE_5G_CHIP: {
-        "titulo": "Informe as TTs, o endereço de entrega do chip, o erro e as evidências",
+        "titulo": "Informe o problema de mobilidade, as TTs, o protocolo de atendimento, as orientações e as evidências",
         "campos": [
+            "problema_mobilidade",
+            "protocolo_atendimento",
             "pedido",
             "documento_cliente",
             "tt_vendedor",
@@ -128,17 +130,23 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
             "cidade",
             "uf",
             "endereco_completo",
+            "orientado_config_rede",
+            "orientado_config_apn",
             "observacoes",
             "descricao",
             "evidencias",
         ],
         "obrigatorios": [
+            "problema_mobilidade",
+            "protocolo_atendimento",
             "tt_vendedor",
             "tt_backoffice",
             "documento_cliente",
             "solicitante_contato",
             "cep",
             "numero_fachada",
+            "orientado_config_rede",
+            "orientado_config_apn",
             "observacoes",
             "descricao",
             "evidencias",
@@ -621,6 +629,10 @@ LABELS_SIMPLES = {
     "turno_alternativo": "Opção 2 — Turno",
     "motivo_reparo": "Solicitação",
     "problema_ti": "Tipo de problema",
+    "problema_mobilidade": "Problema de mobilidade",
+    "protocolo_atendimento": "Protocolo de atendimento (0800 001 1000 ou WhatsApp 21 3605-1000)",
+    "orientado_config_rede": "O cliente foi orientado sobre configurações de rede?",
+    "orientado_config_apn": "O cliente foi orientado sobre configurações de APN?",
     "evidencias": "Evidências (anexo)",
     "sa": "SA",
     "tipo_pendencia": "Tipo da pendência",
@@ -652,6 +664,10 @@ LABELS_POR_TIPO: dict[str, dict[str, str]] = {
         "documento_cliente": "CNPJ/CPF do cliente",
         "endereco_completo": "Endereço de entrega do chip",
         "descricao": "Cenário reportado",
+        "problema_mobilidade": "Qual é o problema de mobilidade?",
+        "protocolo_atendimento": "Protocolo de atendimento (0800 001 1000 ou WhatsApp 21 3605-1000)",
+        "orientado_config_rede": "O cliente foi orientado sobre configurações de rede?",
+        "orientado_config_apn": "O cliente foi orientado sobre configurações de APN?",
     },
     TipoDemanda.ENDERECO_DOC: {
         "pedido": "Pedido",
@@ -766,12 +782,16 @@ CAMPOS_CONTEXTO_RESPOSTA: dict[str, list[str]] = {
         "descricao",
     ],
     TipoDemanda.MOBILIDADE_5G_CHIP: [
+        "problema_mobilidade",
+        "protocolo_atendimento",
         "tt_vendedor",
         "tt_backoffice",
         "documento_cliente",
         "pedido",
         "solicitante_contato",
         "endereco_completo",
+        "orientado_config_rede",
+        "orientado_config_apn",
         "observacoes",
         "descricao",
     ],
@@ -868,6 +888,14 @@ def valor_campo_ticket(ticket, name: str) -> str:
     if name == "problema_ti":
         problema = getattr(ticket, "problema_ti", None)
         return (problema.nome if problema else "") or "—"
+    if name == "problema_mobilidade":
+        problema = getattr(ticket, "problema_mobilidade", None)
+        return (problema.nome if problema else "") or "—"
+    if name in {"orientado_config_rede", "orientado_config_apn"}:
+        display = getattr(ticket, f"get_{name}_display", None)
+        if callable(display):
+            return display() or "—"
+        return "—"
     valor = getattr(ticket, name, None)
     if valor in (None, ""):
         return "—"

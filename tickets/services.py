@@ -158,6 +158,22 @@ def ticket_context(ticket: Ticket) -> dict[str, Any]:
         "problema_ti": (
             ticket.problema_ti.nome if getattr(ticket, "problema_ti_id", None) else ""
         ),
+        "problema_mobilidade": (
+            ticket.problema_mobilidade.nome
+            if getattr(ticket, "problema_mobilidade_id", None)
+            else (ticket.get_tipo_display() if ticket.tipo == "mobilidade_5g_chip" else "")
+        ),
+        "protocolo_atendimento": ticket.protocolo_atendimento or "",
+        "orientado_config_rede": (
+            ticket.get_orientado_config_rede_display()
+            if ticket.orientado_config_rede
+            else ""
+        ),
+        "orientado_config_apn": (
+            ticket.get_orientado_config_apn_display()
+            if ticket.orientado_config_apn
+            else ""
+        ),
         "login_bo": ticket.tt_backoffice,
         "login_vendedor": ticket.tt_vendedor or ticket.solicitante_nome,
         "nome_gc": _nome_atendente(ticket),

@@ -160,7 +160,7 @@ class TipoDemanda(models.TextChoices):
     ABRIR_CHAMADO_TI = "abrir_chamado_ti", "Abrir chamado com TI"
     MOBILIDADE_5G_CHIP = (
         "mobilidade_5g_chip",
-        "Problema Mobilidade 5G - Solicitação de recebimento do Chip",
+        "Problema Mobilidade 5G",
     )
     SEM_SLOT = "sem_slot", "Sinalização — sem slot / liberação de agenda"
     INSTALACAO_FISICA = "instalacao_fisica", "Sinalização — instalação física / pendência"
@@ -323,6 +323,32 @@ class Ticket(models.Model):
         on_delete=models.SET_NULL,
         related_name="tickets",
         verbose_name="Tipo de problema",
+    )
+    problema_mobilidade = models.ForeignKey(
+        "ProblemaMobilidade",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="tickets",
+        verbose_name="Problema de mobilidade",
+    )
+    protocolo_atendimento = models.CharField(
+        "Protocolo de atendimento",
+        max_length=80,
+        blank=True,
+        help_text="Protocolo aberto no 0800 001 1000 ou no WhatsApp 21 3605-1000.",
+    )
+    orientado_config_rede = models.CharField(
+        "Cliente orientado sobre configurações de rede",
+        max_length=3,
+        choices=Recorrencia.choices,
+        blank=True,
+    )
+    orientado_config_apn = models.CharField(
+        "Cliente orientado sobre configurações de APN",
+        max_length=3,
+        choices=Recorrencia.choices,
+        blank=True,
     )
 
     # Tratamento (espelha planilha: STATUS / RETORNO / DETALHES)
@@ -663,6 +689,30 @@ class HistoricoArquivo(models.Model):
         return f"{self.get_acao_display()} · {self.nome_arquivo} · {self.data_acao:%d/%m/%Y %H:%M}"
 
 
+class ProblemaMobilidade(models.Model):
+    """Catálogo de tipos de problema para a demanda de Mobilidade 5G."""
+
+    nome = models.CharField(max_length=180, unique=True)
+    ativo = models.BooleanField(default=True)
+    ordem = models.PositiveIntegerField(default=0)
+    criado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="problemas_mobilidade",
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["ordem", "nome"]
+        verbose_name = "Problema de mobilidade"
+        verbose_name_plural = "Problemas com mobilidade"
+
+    def __str__(self) -> str:
+        return self.nome
+
+
 class ProblemaChamadoTI(models.Model):
     """Catálogo de tipos de problema para a demanda Abrir chamado com TI."""
 
@@ -708,7 +758,8 @@ class Mascara(models.Model):
             "{{descricao}} {{observacoes}} {{solicitante}} {{contato}} {{tt}} "
             "{{tt_vendedor}} {{tt_backoffice}} {{os}} {{sa}} {{tipo_pendencia}} "
             "{{recorrencia}} {{variacao_sem_slot}} {{cargo}} {{rg}} {{email}} "
-            "{{tipo_problema}} {{problema_ti}}"
+            "{{tipo_problema}} {{problema_ti}} {{problema_mobilidade}} "
+            "{{protocolo_atendimento}} {{orientado_config_rede}} {{orientado_config_apn}}"
         )
     )
     ativo = models.BooleanField(default=True)

@@ -34,10 +34,29 @@
               <label for="{{ field.id_for_label }}">{{ field.label }}</label>
               {{ field }}
               {% if field.name == 'cep' %}<div class="help demanda-help">ViaCEP preenche o endereço ao sair do campo.</div>{% endif %}
+              {% if field.name == 'protocolo_atendimento' %}<div class="help demanda-help">Informe o protocolo aberto pelo cliente ao ligar no 0800 001 1000 ou no atendimento do WhatsApp 21 3605-1000.</div>{% endif %}
               {% if field.errors %}<div class="help demanda-help-error">{{ field.errors|striptags }}</div>{% endif %}
             </div>
             {% endif %}
           {% endfor %}
+          <div class="demanda-field col-span-12 demanda-guia-mobilidade" data-guia-mobilidade hidden>
+            <p class="demanda-guia-titulo">Orientações que devem ser confirmadas com o cliente</p>
+            <p class="help demanda-help">Use estas imagens ao perguntar se o cliente foi orientado sobre configurações de rede e de APN.</p>
+            <div class="demanda-guia-grid">
+              <figure>
+                <figcaption>1 — Configurações de Rede</figcaption>
+                <a href="{% static 'img/mobilidade/configuracao-rede.png' %}" target="_blank" rel="noopener noreferrer">
+                  <img src="{% static 'img/mobilidade/configuracao-rede.png' %}" alt="Orientação de configuração de rede para iOS e Android">
+                </a>
+              </figure>
+              <figure>
+                <figcaption>2 — Configurações de APN</figcaption>
+                <a href="{% static 'img/mobilidade/configuracao-apn.png' %}" target="_blank" rel="noopener noreferrer">
+                  <img src="{% static 'img/mobilidade/configuracao-apn.png' %}" alt="Orientação de configuração de APN para iOS e Android">
+                </a>
+              </figure>
+            </div>
+          </div>
         </div>
       </fieldset>
 

@@ -69,6 +69,7 @@ from .forms import (
     MascaraForm,
     MensagemForm,
     ProblemaChamadoTIForm,
+    ProblemaMobilidadeForm,
     ParceiroForm,
     StaffPerfilForm,
     TicketCreateForm,
@@ -86,6 +87,7 @@ from .models import (
     Parceiro,
     PerfilStaff,
     ProblemaChamadoTI,
+    ProblemaMobilidade,
     StatusTicket,
     Ticket,
     TipoDemanda,
@@ -1767,6 +1769,53 @@ def problema_ti_toggle(request: HttpRequest, pk: int) -> HttpResponse:
         f"“{problema.nome}” {'ativado' if problema.ativo else 'desativado'}.",
     )
     return redirect("problemas_ti")
+
+
+@especialista_ou_gestor_required
+def problemas_mobilidade_lista(request: HttpRequest) -> HttpResponse:
+    return render(
+        request,
+        "tickets/problemas_mobilidade.html",
+        {"problemas": ProblemaMobilidade.objects.all()},
+    )
+
+
+@especialista_ou_gestor_required
+def problema_mobilidade_form(request: HttpRequest, pk: int | None = None) -> HttpResponse:
+    instance = get_object_or_404(ProblemaMobilidade, pk=pk) if pk else None
+    if request.method == "POST":
+        form = ProblemaMobilidadeForm(request.POST, instance=instance)
+        if form.is_valid():
+            obj = form.save(commit=False)
+            if instance is None:
+                obj.criado_por = request.user
+            obj.save()
+            messages.success(request, "Problema de mobilidade salvo.")
+            return redirect("problemas_mobilidade")
+    else:
+        form = ProblemaMobilidadeForm(instance=instance)
+    return render(
+        request,
+        "tickets/problema_mobilidade_form.html",
+        {
+            "form": form,
+            "titulo": "Editar problema de mobilidade" if instance else "Novo problema de mobilidade",
+            "problema": instance,
+        },
+    )
+
+
+@especialista_ou_gestor_required
+@require_POST
+def problema_mobilidade_toggle(request: HttpRequest, pk: int) -> HttpResponse:
+    problema = get_object_or_404(ProblemaMobilidade, pk=pk)
+    problema.ativo = not problema.ativo
+    problema.save(update_fields=["ativo"])
+    messages.success(
+        request,
+        f"“{problema.nome}” {'ativado' if problema.ativo else 'desativado'}.",
+    )
+    return redirect("problemas_mobilidade")
 
 
 @gestor_required

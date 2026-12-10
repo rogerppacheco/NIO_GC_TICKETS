@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load tickets_extras %}
+{% load static tickets_extras %}
 {% block title %}{{ ticket.protocolo }} · Tratamento{% endblock %}
 {% block content %}
 <div class="hero">
@@ -80,6 +80,14 @@
               </div>
             {% elif key == "problema_ti" %}
               <div class="full kv"><label>{{ labels_tipo.problema_ti|default:"Tipo de problema" }}</label><div>{{ ticket.problema_ti.nome|default:"—" }}</div></div>
+            {% elif key == "problema_mobilidade" %}
+              <div class="full kv"><label>{{ labels_tipo.problema_mobilidade|default:"Problema de mobilidade" }}</label><div>{{ ticket.problema_mobilidade.nome|default:"—" }}</div></div>
+            {% elif key == "protocolo_atendimento" %}
+              <div class="kv"><label>{{ labels_tipo.protocolo_atendimento|default:"Protocolo de atendimento" }}</label><div>{{ ticket.protocolo_atendimento|default:"—" }}</div></div>
+            {% elif key == "orientado_config_rede" %}
+              <div class="kv"><label>{{ labels_tipo.orientado_config_rede|default:"Orientado sobre configurações de rede" }}</label><div>{{ ticket.get_orientado_config_rede_display|default:"—" }}</div></div>
+            {% elif key == "orientado_config_apn" %}
+              <div class="kv"><label>{{ labels_tipo.orientado_config_apn|default:"Orientado sobre configurações de APN" }}</label><div>{{ ticket.get_orientado_config_apn_display|default:"—" }}</div></div>
             {% elif key == "observacoes" %}
               <div class="full kv"><label>{{ labels_tipo.observacoes|default:"Observações" }}</label><div class="long-text">{{ ticket.observacoes|texto_formatado }}</div></div>
             {% elif key == "sa" %}
@@ -100,6 +108,25 @@
           {% endfor %}
           <div class="kv"><label>Aberto por</label><div>{{ ticket.contato.nome|default:ticket.solicitante_nome|default:"—" }}</div></div>
         </div>
+        {% if ticket.tipo == "mobilidade_5g_chip" %}
+          <div class="demanda-guia-mobilidade demanda-guia-detalhe">
+            <p class="demanda-guia-titulo">Orientações de configuração</p>
+            <div class="demanda-guia-grid">
+              <figure>
+                <figcaption>1 — Configurações de Rede</figcaption>
+                <a href="{% static 'img/mobilidade/configuracao-rede.png' %}" target="_blank" rel="noopener noreferrer">
+                  <img src="{% static 'img/mobilidade/configuracao-rede.png' %}" alt="Orientação de configuração de rede para iOS e Android">
+                </a>
+              </figure>
+              <figure>
+                <figcaption>2 — Configurações de APN</figcaption>
+                <a href="{% static 'img/mobilidade/configuracao-apn.png' %}" target="_blank" rel="noopener noreferrer">
+                  <img src="{% static 'img/mobilidade/configuracao-apn.png' %}" alt="Orientação de configuração de APN para iOS e Android">
+                </a>
+              </figure>
+            </div>
+          </div>
+        {% endif %}
 
         {% if ticket.resultado_status or ticket.resposta_publica or ticket.nota_interna or ticket.avaliacao_retorno or ticket.reincidente %}
           <hr style="border:none;border-top:1px solid var(--line);margin:1rem 0">

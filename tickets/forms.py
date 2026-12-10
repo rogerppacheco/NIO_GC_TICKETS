@@ -16,6 +16,8 @@ from .models import (
     Parceiro,
     PerfilStaff,
     ProblemaChamadoTI,
+    ProblemaMobilidade,
+    Recorrencia,
     StatusTicket,
     Ticket,
     TipoDemanda,
@@ -530,6 +532,12 @@ class TicketCreateForm(forms.ModelForm):
         label="Tipo de problema",
         empty_label="Selecione o tipo de problema",
     )
+    problema_mobilidade = forms.ModelChoiceField(
+        required=False,
+        queryset=ProblemaMobilidade.objects.none(),
+        label="Problema de mobilidade",
+        empty_label="Selecione o problema",
+    )
 
     class Meta:
         model = Ticket
@@ -560,6 +568,10 @@ class TicketCreateForm(forms.ModelForm):
             "descricao",
             "observacoes",
             "problema_ti",
+            "problema_mobilidade",
+            "protocolo_atendimento",
+            "orientado_config_rede",
+            "orientado_config_apn",
             "sa",
             "tipo_pendencia",
             "recorrencia",
@@ -649,6 +661,27 @@ class TicketCreateForm(forms.ModelForm):
             self.fields["problema_ti"].label = LABELS_SIMPLES.get(
                 "problema_ti", "Tipo de problema"
             )
+        if "problema_mobilidade" in self.fields:
+            self.fields["problema_mobilidade"].queryset = ProblemaMobilidade.objects.filter(
+                ativo=True
+            ).order_by("ordem", "nome")
+            self.fields["problema_mobilidade"].required = False
+            self.fields["problema_mobilidade"].label = LABELS_SIMPLES.get(
+                "problema_mobilidade", "Problema de mobilidade"
+            )
+        for nome_orientacao in ("orientado_config_rede", "orientado_config_apn"):
+            if nome_orientacao in self.fields:
+                self.fields[nome_orientacao].required = False
+                self.fields[nome_orientacao].choices = [
+                    ("", "Selecione"),
+                    (Recorrencia.SIM, "Sim"),
+                    (Recorrencia.NAO, "Não"),
+                ]
+        if "protocolo_atendimento" in self.fields:
+            self.fields["protocolo_atendimento"].required = False
+            self.fields["protocolo_atendimento"].widget.attrs.setdefault(
+                "placeholder", "Número do protocolo do atendimento"
+            )
         self.order_fields(
             [
                 "parceiro",
@@ -683,6 +716,10 @@ class TicketCreateForm(forms.ModelForm):
                 "recorrencia",
                 "motivo_reparo",
                 "problema_ti",
+                "problema_mobilidade",
+                "protocolo_atendimento",
+                "orientado_config_rede",
+                "orientado_config_apn",
                 "descricao",
                 "observacoes",
                 "evidencias",
@@ -917,6 +954,26 @@ class MascaraForm(forms.ModelForm):
                     "placeholder": "Ex.: prioridade_elite,agendar_reagendar (vazio = todos)"
                 }
             ),
+        }
+
+
+class ProblemaMobilidadeForm(forms.ModelForm):
+    class Meta:
+        model = ProblemaMobilidade
+        fields = ["nome", "ordem", "ativo"]
+        widgets = {
+            "nome": forms.TextInput(
+                attrs={
+                    "placeholder": "Ex.: Solicitação de recebimento do Chip",
+                    "maxlength": "180",
+                }
+            ),
+            "ordem": forms.NumberInput(attrs={"min": "0", "step": "1"}),
+        }
+        labels = {
+            "nome": "Problema de mobilidade",
+            "ordem": "Ordem na lista",
+            "ativo": "Ativo (aparece no formulário)",
         }
 
 

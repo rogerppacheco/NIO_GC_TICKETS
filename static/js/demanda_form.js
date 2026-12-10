@@ -291,6 +291,11 @@
         detalhesFs.hidden = !algumDetalhe;
         detalhesFs.classList.toggle("demanda-fieldset--visible", algumDetalhe);
       }
+
+      const guiaMobilidade = form.querySelector("[data-guia-mobilidade]");
+      if (guiaMobilidade) {
+        guiaMobilidade.hidden = tipo !== "mobilidade_5g_chip";
+      }
     }
 
     form.addEventListener("change", apply);
