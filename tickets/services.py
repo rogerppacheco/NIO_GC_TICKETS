@@ -45,6 +45,45 @@ def avaliar_retorno(ticket: Ticket, nota: int) -> Ticket:
     return ticket
 
 
+def registrar_mensagem_parceiro(
+    ticket: Ticket,
+    *,
+    corpo: str,
+    autor=None,
+    autor_nome: str = "",
+) -> Ticket:
+    """Grava a mensagem do parceiro e devolve a demanda para A tratar.
+
+    Ticket ainda Novo permanece Novo. Nos demais status, passa para
+    Retorno do parceiro, sem voltar a nascer como Novo.
+    """
+    texto = (corpo or "").strip()
+    if not texto:
+        raise ValidationError("Escreva a mensagem.")
+
+    Mensagem.objects.create(
+        ticket=ticket,
+        autor=autor if getattr(autor, "pk", None) else None,
+        autor_nome=(autor_nome or "").strip() or "Parceiro",
+        interno=False,
+        corpo=texto,
+    )
+    if ticket.status == StatusTicket.NOVO:
+        ticket.save(update_fields=["atualizado_em"])
+        return ticket
+
+    agora = timezone.now()
+    campos = ["status", "resolvido_em", "alerta_sla_enviado", "atualizado_em"]
+    if ticket.status != StatusTicket.RETORNO_PARCEIRO or not ticket.retorno_parceiro_em:
+        ticket.retorno_parceiro_em = agora
+        campos.append("retorno_parceiro_em")
+    ticket.status = StatusTicket.RETORNO_PARCEIRO
+    ticket.resolvido_em = None
+    ticket.alerta_sla_enviado = False
+    ticket.save(update_fields=campos)
+    return ticket
+
+
 def reabrir_como_reincidente(ticket: Ticket, *, motivo: str, autor=None) -> Ticket:
     """Reabre o mesmo protocolo como Novo com marcação Reincidente."""
     if not pode_reabrir_como_reincidente(ticket):

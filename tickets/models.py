@@ -202,12 +202,16 @@ class Recorrencia(models.TextChoices):
 
 class StatusTicket(models.TextChoices):
     NOVO = "novo", "Novo"
+    RETORNO_PARCEIRO = "retorno_parceiro", "Retorno do parceiro"
     EM_ANALISE = "em_analise", "Em análise"
     AGUARDANDO_PARCEIRO = "aguardando_parceiro", "Aguardando parceiro"
     ENCAMINHADO = "encaminhado", "Encaminhado"
     RESOLVIDO = "resolvido", "Resolvido"
     FECHADO = "fechado", "Fechado"
     CANCELADO = "cancelado", "Cancelado"
+
+
+STATUS_A_TRATAR = (StatusTicket.NOVO, StatusTicket.RETORNO_PARCEIRO)
 
 
 class Prioridade(models.TextChoices):
@@ -435,6 +439,12 @@ class Ticket(models.Model):
         null=True,
         blank=True,
     )
+    retorno_parceiro_em = models.DateTimeField(
+        "Retorno do parceiro em",
+        null=True,
+        blank=True,
+        help_text="Momento em que a mensagem do parceiro devolveu a demanda para A tratar.",
+    )
 
     class Meta:
         ordering = ["-criado_em"]
@@ -554,12 +564,19 @@ class Ticket(models.Model):
 
     @property
     def is_sla_violado(self) -> bool:
-        """True se Novo/Em análise e o tempo desde criado_em passou do limite do SLA."""
-        if self.status not in {StatusTicket.NOVO, StatusTicket.EM_ANALISE}:
+        """True se Novo/Em análise/Retorno do parceiro e o prazo do SLA já passou."""
+        if self.status not in {
+            StatusTicket.NOVO,
+            StatusTicket.EM_ANALISE,
+            StatusTicket.RETORNO_PARCEIRO,
+        }:
             return False
-        if not self.criado_em:
+        inicio = self.criado_em
+        if self.status == StatusTicket.RETORNO_PARCEIRO:
+            inicio = self.retorno_parceiro_em or self.atualizado_em or self.criado_em
+        if not inicio:
             return False
-        idade = (timezone.now() - self.criado_em).total_seconds()
+        idade = (timezone.now() - inicio).total_seconds()
         return idade > self.sla_limite_segundos
 
     @property

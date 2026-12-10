@@ -28,6 +28,7 @@ WARN_BG = "#FEF2F2"
 
 STATUS_PENDENTES_LABELS = {
     StatusTicket.NOVO.label,
+    StatusTicket.RETORNO_PARCEIRO.label,
     StatusTicket.EM_ANALISE.label,
     StatusTicket.AGUARDANDO_PARCEIRO.label,
     StatusTicket.ENCAMINHADO.label,

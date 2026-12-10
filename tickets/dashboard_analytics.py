@@ -25,6 +25,7 @@ from .models import (
 
 STATUS_PENDENTES = [
     StatusTicket.NOVO,
+    StatusTicket.RETORNO_PARCEIRO,
     StatusTicket.EM_ANALISE,
     StatusTicket.AGUARDANDO_PARCEIRO,
     StatusTicket.ENCAMINHADO,
@@ -32,6 +33,7 @@ STATUS_PENDENTES = [
 
 FILAS_DASHBOARD = [
     StatusTicket.NOVO,
+    StatusTicket.RETORNO_PARCEIRO,
     StatusTicket.EM_ANALISE,
     StatusTicket.AGUARDANDO_PARCEIRO,
     StatusTicket.ENCAMINHADO,
@@ -128,10 +130,18 @@ def _filtro_sla_violado() -> Q:
     critico = Q(prioridade__in=[Prioridade.URGENTE, Prioridade.ALTA]) | Q(
         tipo=TipoDemanda.PRIORIDADE_ELITE
     )
-    return Q(status__in=[StatusTicket.NOVO, StatusTicket.EM_ANALISE]) & (
+    aberto = Q(status__in=[StatusTicket.NOVO, StatusTicket.EM_ANALISE]) & (
         (critico & Q(criado_em__lt=critico_antes))
         | (~critico & Q(criado_em__lt=normal_antes))
     )
+    retorno = Q(
+        status=StatusTicket.RETORNO_PARCEIRO,
+        retorno_parceiro_em__isnull=False,
+    ) & (
+        (critico & Q(retorno_parceiro_em__lt=critico_antes))
+        | (~critico & Q(retorno_parceiro_em__lt=normal_antes))
+    )
+    return aberto | retorno
 
 
 def _opcoes(user) -> dict[str, list[dict[str, Any]]]:

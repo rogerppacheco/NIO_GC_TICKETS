@@ -115,7 +115,9 @@
         {% csrf_token %}
         <input type="hidden" name="action" value="mensagem">
         {{ msg_form.corpo }}
-        <button class="btn btn-primary" type="submit" style="margin-top:0.6rem">Enviar resposta</button>
+        {% if msg_form.corpo.errors %}<div class="help">{{ msg_form.corpo.errors|striptags }}</div>{% endif %}
+        <p class="help">A mensagem entra no histórico e devolve a demanda para tratamento.</p>
+        <button class="btn btn-primary" type="submit" style="margin-top:0.6rem">Enviar mensagem</button>
       </form>
     {% endif %}
     </div>

@@ -838,7 +838,7 @@ class TicketTreatForm(forms.ModelForm):
         situacoes = [
             (valor, rotulo)
             for valor, rotulo in StatusTicket.choices
-            if valor != StatusTicket.NOVO
+            if valor not in {StatusTicket.NOVO, StatusTicket.RETORNO_PARCEIRO}
         ]
         campo_status = self.fields["status"]
         campo_status.required = True
@@ -848,7 +848,10 @@ class TicketTreatForm(forms.ModelForm):
         campo_status.error_messages["invalid_choice"] = (
             "Escolha a situação na fila. Depois de salvar, o ticket não pode permanecer como Novo."
         )
-        if getattr(self.instance, "status", None) == StatusTicket.NOVO:
+        if getattr(self.instance, "status", None) in {
+            StatusTicket.NOVO,
+            StatusTicket.RETORNO_PARCEIRO,
+        }:
             campo_status.choices = [("", "Selecione a situação")] + situacoes
             if not self.is_bound:
                 campo_status.initial = ""
@@ -891,7 +894,7 @@ class TicketTreatForm(forms.ModelForm):
 
     def clean_status(self):
         status = self.cleaned_data.get("status")
-        if not status or status == StatusTicket.NOVO:
+        if not status or status in {StatusTicket.NOVO, StatusTicket.RETORNO_PARCEIRO}:
             raise forms.ValidationError(
                 "Escolha a situação na fila. Depois de salvar, o ticket não pode permanecer como Novo."
             )

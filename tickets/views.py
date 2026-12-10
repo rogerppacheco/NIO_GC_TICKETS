@@ -88,6 +88,7 @@ from .models import (
     PerfilStaff,
     ProblemaChamadoTI,
     ProblemaMobilidade,
+    STATUS_A_TRATAR,
     StatusTicket,
     Ticket,
     TipoDemanda,
@@ -101,6 +102,7 @@ from .services import (
     pode_avaliar_retorno,
     pode_reabrir_como_reincidente,
     reabrir_como_reincidente,
+    registrar_mensagem_parceiro,
     render_mascara,
 )
 from .tasks import enfileirar_notificacoes_ticket_criado
@@ -293,7 +295,7 @@ ABAS_FILA = (
     {
         "id": StatusTicket.NOVO,
         "rotulo": "A tratar",
-        "titulo": "Demandas ainda sem tratamento. Toda demanda nova cai aqui.",
+        "titulo": "Demandas novas e retornos do parceiro que voltaram para tratamento.",
         "grupo": "trabalho",
     },
     {"id": StatusTicket.EM_ANALISE, "rotulo": "Em análise", "titulo": "Em análise", "grupo": "trabalho"},
@@ -424,7 +426,16 @@ def _abas_da_fila(request: HttpRequest, contagens: dict[str, int], ativa: str) -
         abas.append(
             {
                 **spec,
-                "n": total if spec["id"] == ABA_TODOS else contagens.get(spec["id"], 0),
+                "n": (
+                    total
+                    if spec["id"] == ABA_TODOS
+                    else (
+                        contagens.get(StatusTicket.NOVO, 0)
+                        + contagens.get(StatusTicket.RETORNO_PARCEIRO, 0)
+                        if spec["id"] == StatusTicket.NOVO
+                        else contagens.get(spec["id"], 0)
+                    )
+                ),
                 "href": "?" + params.urlencode(),
                 "ativa": spec["id"] == ativa,
             }
@@ -511,7 +522,9 @@ def fila(request: HttpRequest) -> HttpResponse:
     outras_com_itens = [
         aba for aba in abas if not aba["ativa"] and aba["n"] and aba["id"] != ABA_TODOS
     ]
-    if status_pedido != ABA_TODOS:
+    if status_pedido == StatusTicket.NOVO:
+        qs = qs.filter(status__in=STATUS_A_TRATAR).order_by("-atualizado_em", "-criado_em")
+    elif status_pedido != ABA_TODOS:
         qs = qs.filter(status=status_pedido)
 
     abertos = qs.exclude(
@@ -1000,25 +1013,30 @@ def consulta_protocolo(request: HttpRequest, protocolo: str) -> HttpResponse:
             except ValidationError as exc:
                 messages.error(request, "; ".join(exc.messages))
             return redirect("consulta_protocolo", protocolo=ticket.protocolo)
-        if action == "mensagem" and ticket.status == StatusTicket.AGUARDANDO_PARCEIRO:
+        if action == "mensagem":
             msg_form = MensagemForm(request.POST)
             if msg_form.is_valid():
-                msg = msg_form.save(commit=False)
-                msg.ticket = ticket
-                msg.autor = request.user
-                msg.autor_nome = request.user.get_username()
-                msg.interno = False
-                msg.save()
-
-                ticket.status = StatusTicket.EM_ANALISE
-                ticket.save(update_fields=["status", "atualizado_em"])
-                messages.success(
-                    request,
-                    "Sua resposta foi enviada e o ticket está novamente em análise.",
-                )
+                try:
+                    registrar_mensagem_parceiro(
+                        ticket,
+                        corpo=msg_form.cleaned_data.get("corpo") or "",
+                        autor=request.user,
+                        autor_nome=request.user.get_username(),
+                    )
+                except ValidationError as exc:
+                    messages.error(request, "; ".join(exc.messages))
+                    return redirect("consulta_protocolo", protocolo=ticket.protocolo)
+                ticket.refresh_from_db()
+                if ticket.status == StatusTicket.NOVO:
+                    messages.success(request, "Mensagem enviada.")
+                else:
+                    messages.success(
+                        request,
+                        "Mensagem enviada. A demanda voltou para tratamento.",
+                    )
                 return redirect("consulta_protocolo", protocolo=ticket.protocolo)
 
-    if ticket.status == StatusTicket.AGUARDANDO_PARCEIRO and msg_form is None:
+    if msg_form is None:
         msg_form = MensagemForm()
 
     msgs = ticket.mensagens.filter(interno=False)

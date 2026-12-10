@@ -3842,6 +3842,176 @@ class AvaliacaoReincidenteTests(TestCase):
         self.assertContains(fila, self.ticket.protocolo)
         self.assertContains(fila, "Reincidente")
 
+    def test_mensagem_em_qualquer_status_volta_para_a_tratar_sem_ficar_novo(self):
+        self.client.force_login(self.user_pdv)
+        casos = [
+            StatusTicket.EM_ANALISE,
+            StatusTicket.AGUARDANDO_PARCEIRO,
+            StatusTicket.ENCAMINHADO,
+            StatusTicket.RESOLVIDO,
+            StatusTicket.FECHADO,
+            StatusTicket.CANCELADO,
+        ]
+        protocolos = []
+        for status in casos:
+            ticket = Ticket.objects.create(
+                parceiro=self.pdv,
+                tipo=TipoDemanda.STATUS_PEDIDO,
+                pedido=f"msg-{status}",
+                status=status,
+                resolvido_em=timezone.now() if status in {StatusTicket.RESOLVIDO, StatusTicket.FECHADO} else None,
+                alerta_sla_enviado=True,
+            )
+            url = reverse("consulta_protocolo", args=[ticket.protocolo])
+            pagina = self.client.get(url)
+            self.assertEqual(pagina.status_code, 200)
+            self.assertContains(pagina, "Enviar mensagem")
+            resposta = self.client.post(
+                url,
+                {"action": "mensagem", "corpo": f"Preciso de retorno sobre {status}"},
+            )
+            self.assertEqual(resposta.status_code, 302)
+            ticket.refresh_from_db()
+            self.assertEqual(ticket.status, StatusTicket.RETORNO_PARCEIRO)
+            self.assertNotEqual(ticket.status, StatusTicket.NOVO)
+            self.assertIsNotNone(ticket.retorno_parceiro_em)
+            self.assertIsNone(ticket.resolvido_em)
+            self.assertFalse(ticket.alerta_sla_enviado)
+            self.assertFalse(ticket.reincidente)
+            self.assertTrue(
+                ticket.mensagens.filter(
+                    interno=False, corpo=f"Preciso de retorno sobre {status}"
+                ).exists()
+            )
+            protocolos.append(ticket.protocolo)
+
+        novo = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.STATUS_PEDIDO,
+            pedido="msg-novo",
+            status=StatusTicket.NOVO,
+        )
+        self.client.post(
+            reverse("consulta_protocolo", args=[novo.protocolo]),
+            {"action": "mensagem", "corpo": "Complemento enquanto ainda é novo"},
+        )
+        novo.refresh_from_db()
+        self.assertEqual(novo.status, StatusTicket.NOVO)
+
+        retorno = Ticket.objects.get(protocolo=protocolos[0])
+        marcado = retorno.retorno_parceiro_em
+        self.client.post(
+            reverse("consulta_protocolo", args=[retorno.protocolo]),
+            {"action": "mensagem", "corpo": "Segunda mensagem do parceiro"},
+        )
+        retorno.refresh_from_db()
+        self.assertEqual(retorno.status, StatusTicket.RETORNO_PARCEIRO)
+        self.assertEqual(retorno.retorno_parceiro_em, marcado)
+
+        self.client.force_login(self.spec)
+        fila = self.client.get(reverse("fila"), {"status": StatusTicket.NOVO})
+        self.assertEqual(fila.status_code, 200)
+        for protocolo in protocolos:
+            self.assertContains(fila, protocolo)
+        self.assertContains(fila, "Retorno do parceiro")
+        self.assertContains(fila, novo.protocolo)
+
+        detalhe = self.client.get(reverse("ticket_detalhe", args=[protocolos[0]]))
+        self.assertEqual(detalhe.status_code, 200)
+        abrir = self.client.post(
+            reverse("ticket_responder", args=[protocolos[0]]),
+            {"action": "abrir"},
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(abrir.status_code, 200)
+        self.assertContains(abrir, "Selecione a situação")
+        self.assertNotContains(abrir, "Retorno do parceiro")
+
+        recusa = self.client.post(
+            reverse("ticket_responder", args=[protocolos[0]]),
+            {
+                "action": "tratar",
+                "tipo": TipoDemanda.STATUS_PEDIDO,
+                "status": StatusTicket.RETORNO_PARCEIRO,
+                "prioridade": "normal",
+                "status_agendamento": "Aguardando retorno",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(recusa.status_code, 400)
+        retorno.refresh_from_db()
+        self.assertEqual(retorno.status, StatusTicket.RETORNO_PARCEIRO)
+
+        salvar = self.client.post(
+            reverse("ticket_responder", args=[protocolos[0]]),
+            {
+                "action": "tratar",
+                "tipo": TipoDemanda.STATUS_PEDIDO,
+                "status": StatusTicket.EM_ANALISE,
+                "prioridade": "normal",
+                "status_agendamento": "Em acompanhamento",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(salvar.status_code, 200)
+        retorno.refresh_from_db()
+        self.assertEqual(retorno.status, StatusTicket.EM_ANALISE)
+
+        self.client.force_login(self.user_pdv)
+        anterior = retorno.retorno_parceiro_em
+        self.client.post(
+            reverse("consulta_protocolo", args=[retorno.protocolo]),
+            {"action": "mensagem", "corpo": "Voltou a precisar de retorno"},
+        )
+        retorno.refresh_from_db()
+        self.assertEqual(retorno.status, StatusTicket.RETORNO_PARCEIRO)
+        self.assertIsNotNone(retorno.retorno_parceiro_em)
+        self.assertNotEqual(retorno.retorno_parceiro_em, anterior)
+
+    def test_mensagem_interna_nao_devolve_ticket_para_a_tratar(self):
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.STATUS_PEDIDO,
+            pedido="msg-interna",
+            status=StatusTicket.EM_ANALISE,
+        )
+        self.client.force_login(self.spec)
+        resposta = self.client.post(
+            reverse("ticket_detalhe", args=[ticket.protocolo]),
+            {"action": "mensagem", "corpo": "Nota da equipe", "interno": "on"},
+        )
+        self.assertEqual(resposta.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, StatusTicket.EM_ANALISE)
+
+        publica = self.client.post(
+            reverse("ticket_detalhe", args=[ticket.protocolo]),
+            {"action": "mensagem", "corpo": "Resposta pública da equipe"},
+        )
+        self.assertEqual(publica.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, StatusTicket.EM_ANALISE)
+
+    def test_sla_do_retorno_conta_a_partir_da_mensagem(self):
+        from datetime import timedelta
+
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.STATUS_PEDIDO,
+            pedido="msg-sla",
+            status=StatusTicket.RETORNO_PARCEIRO,
+            prioridade=Prioridade.NORMAL,
+            retorno_parceiro_em=timezone.now() - timedelta(minutes=10),
+        )
+        Ticket.objects.filter(pk=ticket.pk).update(
+            criado_em=timezone.now() - timedelta(days=3)
+        )
+        ticket.refresh_from_db()
+        self.assertFalse(ticket.is_sla_violado)
+        ticket.retorno_parceiro_em = timezone.now() - timedelta(hours=3)
+        ticket.save(update_fields=["retorno_parceiro_em"])
+        self.assertTrue(ticket.is_sla_violado)
+
     def test_outro_pdv_nao_avalia_nem_reabre(self):
         self.client.force_login(self.user_outro)
         url = reverse("consulta_protocolo", args=[self.ticket.protocolo])

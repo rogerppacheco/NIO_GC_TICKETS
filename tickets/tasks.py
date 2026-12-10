@@ -360,11 +360,20 @@ def monitorar_slas_tickets(self) -> dict:
 
     agora = timezone.now()
     # Candidatos: pelo menos 15 min (menor limiar). is_sla_violado filtra o resto.
+    from django.db.models import Q
+
+    limite = agora - timedelta(seconds=Ticket.SLA_CRITICO_SEGUNDOS)
     qs = (
-        Ticket.objects.filter(
-            status__in=[StatusTicket.NOVO, StatusTicket.EM_ANALISE],
-            alerta_sla_enviado=False,
-            criado_em__lte=agora - timedelta(seconds=Ticket.SLA_CRITICO_SEGUNDOS),
+        Ticket.objects.filter(alerta_sla_enviado=False)
+        .filter(
+            Q(
+                status__in=[StatusTicket.NOVO, StatusTicket.EM_ANALISE],
+                criado_em__lte=limite,
+            )
+            | Q(
+                status=StatusTicket.RETORNO_PARCEIRO,
+                retorno_parceiro_em__lte=limite,
+            )
         )
         .select_related(
             "parceiro",
@@ -384,7 +393,10 @@ def monitorar_slas_tickets(self) -> dict:
             continue
 
         parceiro = ticket.parceiro.nome if ticket.parceiro else "—"
-        minutos = int((agora - ticket.criado_em).total_seconds() // 60)
+        inicio = ticket.criado_em
+        if ticket.status == StatusTicket.RETORNO_PARCEIRO and ticket.retorno_parceiro_em:
+            inicio = ticket.retorno_parceiro_em
+        minutos = int((agora - inicio).total_seconds() // 60)
         limite_min = ticket.sla_limite_segundos // 60
         texto = (
             f"⏰ *SLA violado*\n"
