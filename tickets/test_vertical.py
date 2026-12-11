@@ -9,7 +9,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from tickets.models import ContatoParceiro, Parceiro, PerfilStaff, SolicitacaoVertical
+from tickets.models import Comunicado, ContatoParceiro, Parceiro, PerfilStaff, SolicitacaoVertical
 
 STORAGES_TESTE = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
@@ -24,6 +24,8 @@ def _arquivo(nome: str, conteudo: bytes = b"x") -> SimpleUploadedFile:
 @override_settings(STORAGES=STORAGES_TESTE)
 class VerticalPortalTests(TestCase):
     def setUp(self):
+        # Migration 0034 cria comunicado sob pytest (sys.argv sem "test") e bloqueia o PDV.
+        Comunicado.objects.filter(ativo=True).update(ativo=False)
         User = get_user_model()
         self.gestor = User.objects.create_user("vert-admin", password="senha-ok-1234", first_name="Admin")
         PerfilStaff.objects.create(user=self.gestor, papel=PerfilStaff.Papel.GESTOR)
@@ -305,6 +307,49 @@ class VerticalPortalTests(TestCase):
         lista = self.client.get(reverse("vertical_api_solicitacoes")).json()
         self.assertEqual(lista["data"][0]["criado_por_nome"], "Contato Vertical")
 
+    def test_pdv_cria_com_nome_sindico_longo_e_blocos(self):
+        """Nome longo não pode derrubar o save (Ticket.solicitante_nome tem max 120)."""
+        self._login_pdv()
+        nome_longo = "Síndico " + ("X" * 200)
+        r = self.client.post(
+            reverse("vertical_api_solicitacoes"),
+            {
+                "nome_condominio": "Ed. FOCO Teste",
+                "nome_sindico": nome_longo,
+                "contato": "31988887777",
+                "cep": "30130100",
+                "logradouro": "Rua B",
+                "numero": "50",
+                "cidade": "Belo Horizonte",
+                "uf": "MG",
+                "dados_blocos_json": '[{"nome":"A","andares":5,"aptos":4,"total":20}]',
+                "arquivo_carta": _arquivo("carta.pdf"),
+                "arquivo_fachada": _arquivo("fachada.jpg"),
+            },
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        body = r.json()
+        self.assertTrue(body["ok"])
+        item = SolicitacaoVertical.objects.get()
+        self.assertEqual(item.nome_condominio, "Ed. FOCO Teste")
+        self.assertEqual(item.total_hps, 20)
+        self.assertEqual(item.blocos.count(), 1)
+        self.assertEqual(item.parceiro_id, self.pdv.id)
+
+    def test_api_vertical_ajax_sem_login_retorna_401_json(self):
+        """Fetch com X-Requested-With não pode receber HTML de login (falso sucesso)."""
+        r = self.client.post(
+            reverse("vertical_api_solicitacoes"),
+            {"nome_condominio": "X"},
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r["Content-Type"].split(";")[0], "application/json")
+        body = r.json()
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["error"]["code"], "auth_required")
+
     def test_especialista_ve_pedido_do_parceiro(self):
         self.pdv.especialista = self.spec
         self.pdv.save(update_fields=["especialista"])
@@ -414,6 +459,7 @@ class VerticalServicesTests(TestCase):
 @override_settings(STORAGES=STORAGES_TESTE)
 class VerticalSmartRiserTests(TestCase):
     def setUp(self):
+        Comunicado.objects.filter(ativo=True).update(ativo=False)
         User = get_user_model()
         self.gestor = User.objects.create_user("vtop-gestor", password="senha-ok-1234", first_name="Gestor")
         PerfilStaff.objects.create(user=self.gestor, papel=PerfilStaff.Papel.GESTOR)

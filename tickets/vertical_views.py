@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from django.contrib.auth import get_user_model
@@ -16,12 +17,14 @@ from tickets.acesso import tem_acesso_interno
 from tickets.models import SolicitacaoVertical
 from tickets.vertical_services import (
     dashboard,
+    enviar_email_criacao_vertical,
     enviar_whatsapp_criacao,
     gravar_blocos,
     consultar_nominatim,
     consultar_viacep,
     ler_config_resumo,
     listar_pdvs_acionamento,
+    montar_resumo,
     nome_usuario,
     payload_criar,
     parceiro_do_pedido,
@@ -35,6 +38,8 @@ from tickets.vertical_services import (
 )
 from tickets.vertical_vtop_views import pode_usar_smartriser
 from tickets.views import _portal_sessao
+
+logger = logging.getLogger(__name__)
 
 
 def _json_error(code: str, message: str, status: int = 400, fields: dict | None = None) -> JsonResponse:
@@ -152,10 +157,11 @@ def vertical_api_solicitacoes(request: HttpRequest) -> JsonResponse:
 
     cfg = ler_config_resumo()
     contato = None
+    parceiro_sessao = None
     if not tem_acesso_interno(request.user):
-        _parceiro, contato = _portal_sessao(request)
+        parceiro_sessao, contato = _portal_sessao(request)
 
-    parceiro = parceiro_do_pedido(request)
+    parceiro = parceiro_do_pedido(request) or parceiro_sessao
     if tem_acesso_interno(request.user) and str(dados.get("parceiro_id") or "").strip():
         parceiro, erro_pdv = resolver_parceiro_informado(request.user, dados.get("parceiro_id"))
         if erro_pdv:
@@ -180,32 +186,45 @@ def vertical_api_solicitacoes(request: HttpRequest) -> JsonResponse:
     if blocos:
         gravar_blocos(item, blocos)
         item.refresh_from_db()
-        
+
     parceiro_obj = item.parceiro
     protocolo_str = ""
     if parceiro_obj:
-        from tickets.models import Ticket, TipoDemanda
-        t = Ticket.objects.create(
-            parceiro=parceiro_obj,
-            contato=contato,
-            tipo=TipoDemanda.OUTROS,
-            solicitante_nome=item.nome_sindico,
-            solicitante_contato=item.contato_sindico,
-            cep=item.cep,
-            logradouro=item.logradouro,
-            numero_fachada=item.numero,
-            bairro=item.bairro,
-            cidade=item.cidade,
-            uf=item.uf,
-            descricao=f"Novo Projeto Vertical Acionado: {item.nome_condominio}\nID Vertical: {item.id}\nHPs: {item.total_hps}",
-            observacoes=item.observacao,
-        )
-        protocolo_str = f" Protocolo gerado: {t.protocolo}."
+        try:
+            from tickets.models import Ticket, TipoDemanda
 
-    from tickets.vertical_services import enviar_whatsapp_criacao, enviar_email_criacao_vertical
-    resumo = enviar_whatsapp_criacao(item)
-    enviar_email_criacao_vertical(item)
-    
+            t = Ticket.objects.create(
+                parceiro=parceiro_obj,
+                contato=contato,
+                tipo=TipoDemanda.OUTROS,
+                solicitante_nome=(item.nome_sindico or "")[:120],
+                solicitante_contato=(item.contato_sindico or "")[:60],
+                cep=(item.cep or "")[:12],
+                logradouro=(item.logradouro or "")[:180],
+                numero_fachada=(item.numero or "")[:40],
+                bairro=(item.bairro or "")[:120],
+                cidade=(item.cidade or "")[:120],
+                uf=(item.uf or "")[:2],
+                descricao=(
+                    f"Novo Projeto Vertical Acionado: {item.nome_condominio}\n"
+                    f"ID Vertical: {item.id}\nHPs: {item.total_hps}"
+                ),
+                observacoes=item.observacao or "",
+            )
+            protocolo_str = f" Protocolo gerado: {t.protocolo}."
+        except Exception:
+            logger.exception("Falha ao gerar ticket do Projeto Vertical %s", item.id)
+
+    try:
+        resumo = enviar_whatsapp_criacao(item)
+    except Exception:
+        logger.exception("Falha no WhatsApp do Projeto Vertical %s", item.id)
+        resumo = montar_resumo(item)
+    try:
+        enviar_email_criacao_vertical(item)
+    except Exception:
+        logger.exception("Falha no e-mail do Projeto Vertical %s", item.id)
+
     return _json_ok(
         {
             "id": item.id,
@@ -291,12 +310,16 @@ def vertical_api_solicitacao(request: HttpRequest, pk: int) -> JsonResponse:
 @login_required
 @require_http_methods(["POST"])
 def vertical_api_solicitacao_resend(request: HttpRequest, pk: int) -> JsonResponse:
-    from tickets.vertical_services import enviar_whatsapp_criacao, enviar_email_criacao_vertical
     qs = qs_solicitacoes(request.user)
     item = get_object_or_404(qs, pk=pk)
-    
-    enviar_whatsapp_criacao(item)
-    enviar_email_criacao_vertical(item)
+    try:
+        enviar_whatsapp_criacao(item)
+    except Exception:
+        logger.exception("Falha no reenvio WhatsApp do Projeto Vertical %s", item.id)
+    try:
+        enviar_email_criacao_vertical(item)
+    except Exception:
+        logger.exception("Falha no reenvio e-mail do Projeto Vertical %s", item.id)
     return _json_ok({"mensagem": "Resumo reenviado por WhatsApp e E-mail."})
 
 

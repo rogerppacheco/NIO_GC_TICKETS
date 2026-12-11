@@ -36,6 +36,8 @@
   function fetchJson(url, opts) {
     opts = opts || {};
     var headers = opts.headers || {};
+    headers["Accept"] = headers["Accept"] || "application/json";
+    headers["X-Requested-With"] = headers["X-Requested-With"] || "XMLHttpRequest";
     if (!opts.skipCsrf && opts.method && opts.method !== "GET") {
       headers["X-CSRFToken"] = csrfToken();
     }
@@ -53,10 +55,20 @@
         return {};
       }).then(function (body) {
         body._status = res.status;
-        body._ok = res.ok && body.ok !== false;
+        // Exige ok:true explícito. HTML de login (200 após redirect) não pode
+        // parecer sucesso e limpar o formulário sem gravar.
+        body._ok = !!(res.ok && body.ok === true);
         return body;
       });
     });
+  }
+
+  function avisarSessaoExpirada(body) {
+    if (!body || body._status !== 401) return false;
+    alert("Sua sessão expirou. Faça login novamente e reenvie a solicitação — os dados do formulário não foram salvos.");
+    window.location.href =
+      "/login/?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+    return true;
   }
 
   function esc(s) {
@@ -137,7 +149,10 @@
     var nome = (document.getElementById("temp_bloco").value || "").trim();
     var andares = parseInt(document.getElementById("temp_andares").value, 10) || 0;
     var aptos = parseInt(document.getElementById("temp_aptos").value, 10) || 0;
-    if (!nome || andares <= 0) return;
+    if (!nome || andares <= 0) {
+      alert("Informe o nome do bloco e a quantidade de andares (mínimo 1) antes de adicionar.");
+      return;
+    }
     blocos.push({ nome: nome, andares: andares, aptos: aptos, total: andares * aptos });
     atualizarTabelaBlocos();
     document.getElementById("temp_bloco").value = "";
@@ -884,8 +899,9 @@
       document.getElementById("input-arquivo-carta").required = true;
       document.getElementById("input-arquivo-fachada").required = true;
     }
+    atualizarTotaisBlocos();
     if (blocos.length === 0) {
-      alert("É obrigatório incluir pelo menos uma Estrutura de blocos antes de enviar.");
+      alert("É obrigatório incluir pelo menos uma Estrutura de blocos antes de enviar. Preencha nome/andares e clique em Adicionar.");
       return;
     }
     var blocoInvalido = blocos.filter(function (b) { return !b.nome || b.andares <= 0; })[0];
@@ -899,6 +915,9 @@
     }
     var id = document.getElementById("edit_mode_id").value;
     var fd = new FormData(form);
+    fd.set("dados_blocos_json", JSON.stringify(blocos));
+    fd.set("total_hps_final", document.getElementById("input_total_hps").value || "0");
+    fd.set("prevenda_final", document.getElementById("input_prevenda").value || "0");
     fd.set("possui_shaft", document.getElementById("inp_shaft").checked ? "on" : "");
     var btn = document.getElementById("btn-submit");
     var original = btn.textContent;
@@ -906,24 +925,23 @@
     btn.textContent = "Enviando…";
     var url = isEdit ? itemUrl(id) : urls.list;
     var method = isEdit ? "PATCH" : "POST";
+    var fb = document.getElementById("form-feedback");
+    fb.textContent = "";
     fetchJson(url, { method: method, body: fd }).then(function (body) {
-      var fb = document.getElementById("form-feedback");
+      if (avisarSessaoExpirada(body)) return;
       if (body._ok) {
+        var mensagem = (body.data && body.data.mensagem) || "Solicitação salva.";
         var resumo = (body.data && body.data.resumo) || "";
-        if (resumo) {
-          document.getElementById("resumoEnvioTexto").textContent = resumo;
-          document.getElementById("resumoEnvio").hidden = false;
-        }
-        fb.textContent = (body.data && body.data.mensagem) || "Salvo.";
         cancelarEdicao();
-        if (isEdit) {
-          showPanel("lista");
-        } else {
-          showPanel("dashboard");
-        }
+        showPanel("lista");
+        alert(mensagem + (resumo ? "\n\nResumo preparado para envio." : ""));
       } else {
-        fb.textContent = (body.error && body.error.message) || "Erro ao salvar.";
+        fb.textContent = (body.error && body.error.message) || "Erro ao salvar. Verifique os campos e tente novamente.";
+        alert(fb.textContent);
       }
+    }).catch(function () {
+      fb.textContent = "Falha de rede ao salvar. Tente novamente — nada foi enviado.";
+      alert(fb.textContent);
     }).finally(function () {
       btn.disabled = false;
       btn.textContent = original;
@@ -939,6 +957,10 @@
   document.getElementById("btn-lista-refresh").addEventListener("click", carregarLista);
   document.getElementById("btn-add-bloco").addEventListener("click", addBloco);
   document.getElementById("btn-coords").addEventListener("click", gerarCoordenadas);
+  document.getElementById("form-vertical").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    enviarFormulario();
+  });
   document.getElementById("btn-submit").addEventListener("click", enviarFormulario);
   document.getElementById("btn-cancelar-edicao").addEventListener("click", cancelarEdicao);
   document.getElementById("inp_cep").addEventListener("blur", buscarCep);

@@ -87,6 +87,29 @@ def _redir(request: HttpRequest, view_name: str, *, next_path: str | None = None
         resp = HttpResponse(status=204)
         resp["HX-Redirect"] = url
         return resp
+    # Fetch/XHR: JSON em vez de 302 — senão o JS segue o redirect, lê HTML com
+    # status 200 e trata como sucesso (ex.: formulário Vertical some sem gravar).
+    if _eh_ajax(request):
+        if view_name == "login":
+            return HttpResponse(
+                '{"ok":false,"error":{"code":"auth_required","message":"Sessão expirada. Faça login novamente."}}',
+                status=401,
+                content_type="application/json; charset=utf-8",
+            )
+        if view_name in {"senha_trocar", "comunicado_pendente"}:
+            msgs = {
+                "senha_trocar": "É necessário trocar a senha antes de continuar.",
+                "comunicado_pendente": "Há um comunicado pendente de confirmação.",
+            }
+            payload = (
+                '{"ok":false,"error":{"code":"%s","message":"%s"}}'
+                % (view_name, msgs[view_name])
+            )
+            return HttpResponse(
+                payload,
+                status=403,
+                content_type="application/json; charset=utf-8",
+            )
     return redirect(url)
 
 

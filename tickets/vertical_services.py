@@ -385,12 +385,15 @@ def enviar_email_criacao_vertical(item: SolicitacaoVertical) -> None:
         except Exception:
             pass
 
-    enviar_email_com_anexos(
-        [email_especialista],
-        assunto=f"Novo Projeto Vertical - {item.nome_condominio}",
-        corpo_texto=resumo,
-        anexos=anexos,
-    )
+    try:
+        enviar_email_com_anexos(
+            [email_especialista],
+            assunto=f"Novo Projeto Vertical - {item.nome_condominio}",
+            corpo_texto=resumo,
+            anexos=anexos,
+        )
+    except Exception:
+        logger.exception("Falha ao enviar e-mail do Projeto Vertical %s", item.id)
 
 
 def contar_vendas_cep_fachada(qs: QuerySet[SolicitacaoVertical]) -> int:

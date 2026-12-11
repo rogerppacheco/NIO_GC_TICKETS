@@ -43,6 +43,16 @@ class SessionKeepAliveTests(TestCase):
         self.assertEqual(r2["Location"], reverse("login"))
         self.assertNotIn("next=", r2["Location"])
 
+    def test_ajax_anonimo_em_api_portal_retorna_401_json(self):
+        r = self.client.get(
+            reverse("vertical_api_dashboard"),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(r.status_code, 401)
+        self.assertIn("application/json", r["Content-Type"])
+        self.assertFalse(r.json()["ok"])
+
     def test_login_com_next_keep_alive_vai_ao_portal(self):
         r = self.client.post(
             reverse("login") + "?next=/session/keep-alive/",
