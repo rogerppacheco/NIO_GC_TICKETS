@@ -168,6 +168,18 @@ MASCARAS = [
         ),
     },
     {
+        "nome": "Remover dispositivo do Authenticator",
+        "destino": "Reset senha",
+        "tipos": TipoDemanda.REMOVER_AUTHENTICATOR,
+        "template": (
+            "*REMOVER DISPOSITIVO DO AUTHENTICATOR*\n"
+            "Protocolo: {{protocolo}}\n"
+            "PDV: {{pdv}} — {{parceiro}}\n"
+            "TT: {{tt}}\n"
+            "Solicitante: {{solicitante}} | Contato: {{contato}}\n"
+        ),
+    },
+    {
         "nome": "Acesso App NIO",
         "destino": "Suporte App NIO",
         "tipos": TipoDemanda.ACESSO_APP,

@@ -13,6 +13,7 @@ from .demanda_campos import (
     LABELS_POR_TIPO,
     LABELS_SIMPLES,
     TIPOS_KIT_OPERACAO,
+    campos_contexto_resposta,
     contexto_demanda_para_resposta,
     montar_abas_tratamento,
     schema_para_js,
@@ -643,6 +644,40 @@ class MatrizOperacaoDemandaTests(TestCase):
         self.assertIn("data_desejada", form.errors)
         self.assertIn("evidencias", form.errors)
 
+    def test_remover_authenticator_pede_a_mesma_tt_do_reset(self):
+        reset = schema_tipo(TipoDemanda.RESET_SENHA)
+        cfg = schema_tipo(TipoDemanda.REMOVER_AUTHENTICATOR)
+        self.assertEqual(cfg["campos"], reset["campos"])
+        self.assertEqual(cfg["obrigatorios"], reset["obrigatorios"])
+        self.assertEqual(cfg["titulo"], reset["titulo"])
+        self.assertEqual(
+            campos_contexto_resposta(TipoDemanda.REMOVER_AUTHENTICATOR),
+            campos_contexto_resposta(TipoDemanda.RESET_SENHA),
+        )
+        self.assertEqual(
+            TipoDemanda.REMOVER_AUTHENTICATOR.label,
+            "Remover Dispositivo do Authenticator",
+        )
+        sem_tt = TicketCreateForm(
+            data={
+                "parceiro": str(self.pdv.pk),
+                "tipo": TipoDemanda.REMOVER_AUTHENTICATOR,
+            }
+        )
+        self.assertFalse(sem_tt.is_valid())
+        self.assertIn("tt", sem_tt.errors)
+        ok = TicketCreateForm(
+            data={
+                "parceiro": str(self.pdv.pk),
+                "tipo": TipoDemanda.REMOVER_AUTHENTICATOR,
+                "tt": "TT4455",
+            }
+        )
+        self.assertTrue(ok.is_valid(), ok.errors)
+        js = schema_para_js()[TipoDemanda.REMOVER_AUTHENTICATOR]
+        self.assertEqual(js["campos"], ["tt"])
+        self.assertEqual(js["obrigatorios"], ["tt"])
+
     def test_gestao_acessos_valida(self):
         form = TicketCreateForm(
             data={
@@ -740,6 +775,7 @@ class MatrizOperacaoDemandaTests(TestCase):
         self.assertIn("Problema Mobilidade 5G", corpo)
         self.assertIn("Vazamento de dados", corpo)
         self.assertIn("Apoio gestão de acessos", corpo)
+        self.assertIn("Remover Dispositivo do Authenticator", corpo)
         self.assertIn("Situação do pedido", corpo)
         self.assertIn("agendado_d1", corpo)
 

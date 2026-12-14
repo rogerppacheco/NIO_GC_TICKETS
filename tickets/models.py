@@ -155,6 +155,10 @@ class TipoDemanda(models.TextChoices):
     STATUS_PEDIDO = "status_pedido", "Status do pedido - agendamento atual"
     PRIORIDADE_ELITE = "prioridade_elite", "Prioridade na instalação (Grupo Elite)"
     RESET_SENHA = "reset_senha", "Reset de senha"
+    REMOVER_AUTHENTICATOR = (
+        "remover_authenticator",
+        "Remover Dispositivo do Authenticator",
+    )
     VIABILIDADE = "viabilidade", "Consulta de viabilidade (sistema fora)"
     ACESSO_APP = "acesso_app", "Chamado acesso App NIO"
     ABRIR_CHAMADO_TI = "abrir_chamado_ti", "Abrir chamado com TI"

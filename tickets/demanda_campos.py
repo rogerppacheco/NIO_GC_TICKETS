@@ -68,6 +68,11 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
         "campos": ["tt"],
         "obrigatorios": ["tt"],
     },
+    TipoDemanda.REMOVER_AUTHENTICATOR: {
+        "titulo": "Informe a TT",
+        "campos": ["tt"],
+        "obrigatorios": ["tt"],
+    },
     TipoDemanda.VIABILIDADE: {
         "titulo": "CEP e número da fachada",
         "campos": [
@@ -750,6 +755,7 @@ for _tipo_kit in TIPOS_KIT_OPERACAO:
 # Campos da demanda mostrados no topo da 1ª aba (o que precisa consultar para responder)
 CAMPOS_CONTEXTO_RESPOSTA: dict[str, list[str]] = {
     TipoDemanda.RESET_SENHA: ["tt"],
+    TipoDemanda.REMOVER_AUTHENTICATOR: ["tt"],
     TipoDemanda.ENDERECO_DOC: ["pedido", "documento_cliente"],
     TipoDemanda.STATUS_PEDIDO: ["pedido"],
     TipoDemanda.VIABILIDADE: ["cep", "numero_fachada", "endereco_completo"],
@@ -986,6 +992,16 @@ CAMPOS_RESPOSTA_POR_TIPO: dict[str, list[dict]] = {
             "widget": "text",
             "required": True,
             "placeholder": "Ex.: Nio@1234",
+        },
+    ],
+    TipoDemanda.REMOVER_AUTHENTICATOR: [
+        {
+            "name": "dispositivo_removido",
+            "label": "Dispositivo removido",
+            "help": "Confirmação da remoção do dispositivo no Authenticator",
+            "widget": "text",
+            "required": True,
+            "placeholder": "Ex.: dispositivo removido da TT",
         },
     ],
     TipoDemanda.ENDERECO_DOC: [
