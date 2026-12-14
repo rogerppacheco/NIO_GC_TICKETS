@@ -365,7 +365,7 @@ DFV_POWERBI_CACHE_TTL_SECONDS = int(os.environ.get("DFV_POWERBI_CACHE_TTL_SECOND
 # Formulário Google Forms do projeto consulta-viabilidade-vtal (mesmo link da tela de login)
 VIABILIDADE_FORMS_URL = os.environ.get(
     "VIABILIDADE_FORMS_URL",
-    "https://docs.google.com/forms/d/e/1FAIpQLScnXtSMB3EMutB88IfAg3ihGxUj60nAM6BZqmt4m24TsyPoAw/viewform",
+    "https://forms.gle/uXjuexWsUZ8FEDfN8",
 ).strip()
 
 # --- Google Gemini (revisão de descrição dos tickets) ---
