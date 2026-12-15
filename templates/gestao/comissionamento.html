@@ -9,7 +9,26 @@
   </div>
 </div>
 
-{% if form %}
+{% if lote_pendente %}
+<div class="panel" style="margin-bottom:1rem;background:#fff7ed;border-color:#fed7aa;">
+  <div class="panel-h"><h2>Importação em andamento</h2></div>
+  <div class="panel-b" style="color:#9a3412;">
+    <p style="margin:0 0 0.4rem">
+      Processando <strong>{{ lote_pendente.arquivo_nome }}</strong>
+      {% if lote_pendente.criado_por %}
+        · iniciado por
+        <strong>{{ lote_pendente.criado_por.get_full_name|default:lote_pendente.criado_por.username }}</strong>
+      {% endif %}
+      · {{ lote_pendente.criado_em|date:"d/m/Y H:i" }}.
+    </p>
+    <p class="help" style="margin:0;color:#9a3412;">
+      A trava é global: aguarde concluir. Um único ciclo vale para <strong>todas as gerências</strong>.
+      {% if lote_pendente.resumo.etapa %} Etapa: {{ lote_pendente.resumo.etapa }}.{% endif %}
+    </p>
+  </div>
+</div>
+{% include "gestao/_ultima_importacao.html" %}
+{% elif form %}
 <div class="panel" style="margin-bottom:1rem">
   <div class="panel-h"><h2>Importar ciclo</h2></div>
   <div class="panel-b">
@@ -26,6 +45,7 @@
     <p class="help" style="margin-top:0.6rem">
       Cadastre a <strong>Razão social</strong> em <a href="{% url 'parceiros' %}">Parceiros</a>
       (igual ao Sysmap/Supply e ao ciclo de comissionamento). O import separa um arquivo por PDV com razão cadastrada.
+      <strong>Um upload vale para todas as gerências</strong>; as abas Meus/Outros/Todos só filtram a visualização e o envio.
     </p>
   </div>
 </div>

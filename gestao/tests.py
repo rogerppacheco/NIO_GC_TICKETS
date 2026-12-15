@@ -4208,6 +4208,191 @@ class ComissionamentoTests(TestCase):
             self.assertIn("REFERÊNCIA: COMISSAO 1QOUT26", mensagem)
             self.assertNotIn("REFERÊNCIA: COMISSAO 1QNOV26", mensagem)
 
+    def test_trava_bloqueia_segundo_upload_em_andamento(self):
+        from django.contrib.auth import get_user_model
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from gestao.models import LoteImportacao
+        from tickets.models import PerfilStaff
+
+        User = get_user_model()
+        user = User.objects.create_superuser("admin_trava", "trava@teste.com", "senha123")
+        PerfilStaff.objects.create(user=user, papel=PerfilStaff.Papel.GESTOR)
+        self.client.force_login(user)
+
+        LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="ciclo_em_andamento.xlsx",
+            ok=False,
+            gerencia="",
+            criado_por=user,
+            resumo={"status": "processando", "progresso": 10, "etapa": "Processando"},
+        )
+        buf = self._ciclo_xlsx()
+        uploaded = SimpleUploadedFile(
+            "ciclo.xlsx",
+            buf.read(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        resp = self.client.post(
+            "/gestao/comissionamento/?escopo=todos",
+            {"escopo": "todos", "arquivo": uploaded},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            LoteImportacao.objects.filter(
+                tipo=LoteImportacao.Tipo.COMISSIONAMENTO, ok=True
+            ).count(),
+            0,
+        )
+        self.assertEqual(
+            LoteImportacao.objects.filter(
+                tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+                ok=False,
+                resumo__status="processando",
+            ).count(),
+            1,
+        )
+
+        resp_get = self.client.get("/gestao/comissionamento/?escopo=todos")
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "Importação em andamento")
+        self.assertContains(resp_get, "ciclo_em_andamento.xlsx")
+        self.assertIsNone(resp_get.context["form"])
+
+    def test_lote_global_aparece_para_outra_gerencia(self):
+        from django.contrib.auth import get_user_model
+        from gestao.models import LoteImportacao
+        from tickets.models import PerfilStaff
+
+        User = get_user_model()
+        uploader = User.objects.create_user("uploader_pp", password="x")
+        PerfilStaff.objects.create(
+            user=uploader, papel=PerfilStaff.Papel.GESTOR, gerencia="PP"
+        )
+        outro = User.objects.create_superuser("gestor_mg", "mg@teste.com", "senha123")
+        PerfilStaff.objects.create(
+            user=outro, papel=PerfilStaff.Papel.GESTOR, gerencia="MG INTERIOR"
+        )
+
+        lote = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="ciclo_global.xlsx",
+            ok=True,
+            gerencia="",
+            criado_por=uploader,
+            resumo={"status": "ok", "pdvs": 1},
+        )
+
+        self.client.force_login(outro)
+        resp = self.client.get("/gestao/comissionamento/?escopo=todos")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["ultima_importacao"].id, lote.id)
+        self.assertIn(lote.id, {l.id for l in resp.context["lotes"]})
+        self.assertContains(resp, "ciclo_global.xlsx")
+        self.assertContains(resp, "todas as gerências")
+
+    def test_processar_gera_pdvs_de_especialistas_diferentes(self):
+        from django.contrib.auth import get_user_model
+        from gestao.models import LoteImportacao, RelatorioComissionamento
+        from gestao.pipelines.comissionamento import processar_comissionamento
+        from tickets.models import PerfilStaff
+
+        User = get_user_model()
+        esp_a = User.objects.create_user("esp_a", password="x")
+        PerfilStaff.objects.create(
+            user=esp_a, papel=PerfilStaff.Papel.ESPECIALISTA, gerencia="PP"
+        )
+        esp_b = User.objects.create_user("esp_b", password="x")
+        PerfilStaff.objects.create(
+            user=esp_b, papel=PerfilStaff.Papel.ESPECIALISTA, gerencia="MG INTERIOR"
+        )
+        self.pdv.especialista = esp_a
+        self.pdv.save(update_fields=["especialista"])
+        pdv_b = Parceiro.objects.create(
+            codigo_pdv="88",
+            nome="OUTRO PDV",
+            razao_social="OUTRA EMPRESA LTDA",
+            especialista=esp_b,
+        )
+
+        lote = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="ciclo.xlsx",
+            ok=False,
+            gerencia="",
+            resumo={"status": "processando", "progresso": 0},
+        )
+        resumo = processar_comissionamento(self._ciclo_xlsx(), "ciclo.xlsx", lote)
+        self.assertEqual(resumo["pdvs"], 2)
+        self.assertTrue(
+            RelatorioComissionamento.objects.filter(lote=lote, parceiro=self.pdv).exists()
+        )
+        self.assertTrue(
+            RelatorioComissionamento.objects.filter(lote=lote, parceiro=pdv_b).exists()
+        )
+
+    def test_importar_pela_tela_cria_lote_global_e_libera_trava(self):
+        from django.contrib.auth import get_user_model
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from gestao.models import LoteImportacao
+        from tickets.models import PerfilStaff
+
+        User = get_user_model()
+        user = User.objects.create_superuser("admin_global", "global@teste.com", "senha123")
+        PerfilStaff.objects.create(
+            user=user, papel=PerfilStaff.Papel.GESTOR, gerencia="PP"
+        )
+        self.client.force_login(user)
+
+        buf = self._ciclo_xlsx()
+        uploaded = SimpleUploadedFile(
+            "ciclo.xlsx",
+            buf.read(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        resp = self.client.post(
+            "/gestao/comissionamento/?escopo=todos",
+            {"escopo": "todos", "arquivo": uploaded},
+        )
+        self.assertEqual(resp.status_code, 302)
+        lote = LoteImportacao.objects.get(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO, ok=True
+        )
+        self.assertEqual(lote.gerencia, "")
+        self.assertEqual((lote.resumo or {}).get("status"), "ok")
+        self.assertFalse(
+            LoteImportacao.objects.filter(
+                tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+                ok=False,
+                resumo__status__in=["enfileirado", "processando"],
+            ).exists()
+        )
+
+    def test_timeout_libera_trava_comissionamento(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from gestao.models import LoteImportacao
+        from gestao.views import (
+            COMISSIONAMENTO_LOCK_TIMEOUT_MIN,
+            _lote_comissionamento_pendente,
+        )
+
+        antigo = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="travado.xlsx",
+            ok=False,
+            gerencia="",
+            resumo={"status": "processando", "progresso": 5},
+        )
+        LoteImportacao.objects.filter(pk=antigo.pk).update(
+            criado_em=timezone.now()
+            - timedelta(minutes=COMISSIONAMENTO_LOCK_TIMEOUT_MIN + 1)
+        )
+        self.assertIsNone(_lote_comissionamento_pendente())
+        antigo.refresh_from_db()
+        self.assertEqual((antigo.resumo or {}).get("status"), "erro")
+        self.assertIn("expirada", antigo.erro.lower())
+
 
 class TarefasTests(TestCase):
     def setUp(self):

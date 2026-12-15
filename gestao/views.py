@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib import messages
@@ -222,7 +223,102 @@ def _lotes_gerencia(request, tipo: str | None = None, *, ok: bool | None = True)
 
 def _ultimo_lote_ok(tipo: str, request: HttpRequest) -> LoteImportacao | None:
     """Última importação ok do tipo na gerência ativa."""
+    if tipo == LoteImportacao.Tipo.COMISSIONAMENTO:
+        return _ultimo_lote_comissionamento_ok()
     return _lotes_gerencia(request, tipo).order_by("-criado_em").first()
+
+
+# Ciclo de comissionamento é global (todas as gerências) e tem trava única.
+COMISSIONAMENTO_LOCK_TIMEOUT_MIN = 30
+
+
+def _lotes_comissionamento(*, ok: bool | None = True):
+    qs = LoteImportacao.objects.filter(tipo=LoteImportacao.Tipo.COMISSIONAMENTO)
+    if ok is not None:
+        qs = qs.filter(ok=ok)
+    return qs.select_related("criado_por")
+
+
+def _ultimo_lote_comissionamento_ok() -> LoteImportacao | None:
+    return _lotes_comissionamento(ok=True).order_by("-criado_em", "-id").first()
+
+
+def _expirar_lotes_comissionamento_travados() -> int:
+    """Marca como erro lotes processando além do timeout (evita trava eterna)."""
+    limite = timezone.now() - timedelta(minutes=COMISSIONAMENTO_LOCK_TIMEOUT_MIN)
+    qs = (
+        LoteImportacao.objects.filter(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            ok=False,
+            resumo__status__in=["enfileirado", "processando"],
+            criado_em__lt=limite,
+        )
+        .order_by("criado_em")
+    )
+    n = 0
+    for lote in qs:
+        resumo = dict(lote.resumo or {})
+        resumo["status"] = "erro"
+        resumo["etapa"] = "Travado por timeout"
+        lote.ok = False
+        lote.erro = (
+            f"Importação expirada após {COMISSIONAMENTO_LOCK_TIMEOUT_MIN} min "
+            "(trava liberada)."
+        )
+        lote.resumo = resumo
+        lote.save(update_fields=["ok", "erro", "resumo"])
+        n += 1
+    return n
+
+
+def _lote_comissionamento_pendente() -> LoteImportacao | None:
+    _expirar_lotes_comissionamento_travados()
+    return (
+        LoteImportacao.objects.filter(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            ok=False,
+            resumo__status__in=["enfileirado", "processando"],
+        )
+        .select_related("criado_por")
+        .order_by("-criado_em", "-id")
+        .first()
+    )
+
+
+def _reservar_lote_comissionamento(request, arquivo_nome: str) -> tuple[LoteImportacao | None, LoteImportacao | None]:
+    """Cria lote global em processando, ou devolve o pendente que bloqueia.
+
+    Returns:
+        (novo_lote, None) se reservou; (None, pendente) se já há importação em andamento.
+    """
+    with transaction.atomic():
+        _expirar_lotes_comissionamento_travados()
+        pendente = (
+            LoteImportacao.objects.select_for_update()
+            .filter(
+                tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+                ok=False,
+                resumo__status__in=["enfileirado", "processando"],
+            )
+            .select_related("criado_por")
+            .order_by("-criado_em", "-id")
+            .first()
+        )
+        if pendente is not None:
+            return None, pendente
+        lote = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome=arquivo_nome,
+            ok=False,
+            gerencia="",
+            criado_por=request.user if request.user.is_authenticated else None,
+            resumo={
+                "status": "processando",
+                "progresso": 0,
+                "etapa": "Iniciando…",
+            },
+        )
+        return lote, None
 
 
 def _ultimos_lotes_por_tipo(request: HttpRequest) -> list[dict]:
@@ -1867,15 +1963,44 @@ def importar_comissionamento_view(request: HttpRequest) -> HttpResponse:
     enviar = bool(request.POST.get("enviar_whatsapp"))
     if request.method == "POST" and form.is_valid():
         arquivo = form.cleaned_data["arquivo"]
-        lote = _lote(request, LoteImportacao.Tipo.COMISSIONAMENTO, arquivo.name, True, {})
+        lote, pendente = _reservar_lote_comissionamento(request, arquivo.name)
+        if lote is None and pendente is not None:
+            quem = ""
+            if pendente.criado_por_id:
+                quem = (
+                    pendente.criado_por.get_full_name()
+                    or pendente.criado_por.username
+                    or ""
+                ).strip()
+            quando = (
+                timezone.localtime(pendente.criado_em).strftime("%d/%m/%Y %H:%M")
+                if pendente.criado_em
+                else ""
+            )
+            detalhe = f" ({quem}" + (f", {quando}" if quando else "") + ")" if quem or quando else ""
+            messages.error(
+                request,
+                f"Já há uma importação de comissionamento em andamento"
+                f"{detalhe}: {pendente.arquivo_nome}. "
+                "Aguarde concluir — o ciclo vale para todas as gerências.",
+            )
+            return _voltar(request, "gestao_comissionamento")
+        assert lote is not None
         try:
             resumo = processar_comissionamento(arquivo, arquivo.name, lote)
+            resumo = dict(resumo or {})
+            resumo["status"] = "ok"
+            resumo["progresso"] = 100
+            resumo["etapa"] = "Concluído"
+            lote.ok = True
+            lote.erro = ""
             lote.resumo = resumo
-            lote.save(update_fields=["resumo"])
+            lote.save(update_fields=["ok", "erro", "resumo"])
             messages.success(
                 request,
                 f"Comissionamento: {resumo['pdvs']} PDV(s) gerado(s)"
-                f" ({resumo['sem_linhas']} sem linhas / {resumo['pdvs_configurados']} configurados).",
+                f" ({resumo['sem_linhas']} sem linhas / {resumo['pdvs_configurados']} configurados). "
+                "Ciclo disponível para todas as gerências.",
             )
             sem_cad = resumo.get("razoes_sem_cadastro") or []
             if sem_cad:
@@ -1897,9 +2022,13 @@ def importar_comissionamento_view(request: HttpRequest) -> HttpResponse:
                 )
             return _voltar(request, "gestao_comissionamento")
         except Exception as exc:
+            resumo = dict(lote.resumo or {})
+            resumo["status"] = "erro"
+            resumo["etapa"] = "Falha"
             lote.ok = False
             lote.erro = str(exc)
-            lote.save(update_fields=["ok", "erro"])
+            lote.resumo = resumo
+            lote.save(update_fields=["ok", "erro", "resumo"])
             messages.error(request, f"Falha no comissionamento: {exc}")
     return _render_comissionamento(request, form)
 
@@ -2020,11 +2149,8 @@ def _render_comissionamento(request, form):
 
     visiveis = _parceiros(request)
     visiveis_ids = set(visiveis.values_list("id", flat=True))
-    lotes = list(
-        _lotes_gerencia(request, LoteImportacao.Tipo.COMISSIONAMENTO).order_by(
-            "-criado_em", "-id"
-        )[:15]
-    )
+    lote_pendente = _lote_comissionamento_pendente()
+    lotes = list(_lotes_comissionamento(ok=True).order_by("-criado_em", "-id")[:15])
 
     lote_req = request.GET.get("lote")
     lote_ativo_id = None
@@ -2071,20 +2197,24 @@ def _render_comissionamento(request, form):
         pid: info for pid, info in mapa_completo.items() if pid in visiveis_ids
     }
 
+    # Com trava ativa, não oferecer novo upload (form some / banner explica).
+    form_upload = None if lote_pendente else form
+
     return render(
         request,
         "gestao/comissionamento.html",
         {
-            "form": form,
+            "form": form_upload,
             "relatorios": relatorios,
             "lotes": lotes,
             "lote_ativo": lote_ativo_id,
+            "lote_pendente": lote_pendente,
             "mapa_razoes": mapa_razoes,
             "ocultos_escopo": ocultos_escopo,
             "pode_importar": _pode_importar(request),
             "pode_enviar": _pode_enviar(request),
             "syncwa_ok": syncwa_configurado(),
-            "ultima_importacao": _ultimo_lote_ok(LoteImportacao.Tipo.COMISSIONAMENTO, request),
+            "ultima_importacao": _ultimo_lote_comissionamento_ok(),
         },
     )
 
