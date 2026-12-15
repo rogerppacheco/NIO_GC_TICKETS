@@ -68,15 +68,11 @@ def resolver_parceiro_id(nome: str, indice: list[tuple[int, str, str, str]] | No
         if nome_cad.casefold() == bruto.casefold():
             return pid
 
+    # Match exato (nome/razão normalizados) tem prioridade absoluta.
     alvo_norm = normalizar_pdv(bruto)
     if alvo_norm:
         for pid, _, pdv_norm, razao_cad in indice:
             if alvo_norm == pdv_norm or (razao_cad and alvo_norm == razao_cad):
-                return pid
-            if pdv_norm and (
-                alvo_norm.startswith(pdv_norm + " ")
-                or pdv_norm.startswith(alvo_norm + " ")
-            ):
                 return pid
 
     razao_norm = normalizar_razao(bruto)
@@ -96,28 +92,28 @@ def resolver_parceiro_id(nome: str, indice: list[tuple[int, str, str, str]] | No
         elif normalizar_pdv(pdv_nome) == razao_norm and prefixo not in alvos:
             alvos.append(prefixo)
     for alvo in alvos:
-        alvo_norm = normalizar_pdv(alvo)
+        alvo_n = normalizar_pdv(alvo)
         for pid, _, pdv_norm, _ in indice:
-            if pdv_norm == alvo_norm:
+            if pdv_norm == alvo_n:
                 return pid
 
+    # Prefixo substantivo: evita "ALFA"/"FENIX" roubarem "ALFA E OMEGA…".
+    # Exige chave com >=10 chars ou >=2 tokens; vence a chave mais longa.
+    _min_chars, _min_tok = 10, 2
     melhor_id = None
     melhor_score = 0
-    for pid, _, pdv_norm, _ in indice:
-        if not pdv_norm:
-            continue
-        if razao_norm == pdv_norm:
-            return pid
-        if razao_norm.startswith(pdv_norm + " ") or pdv_norm in razao_norm.split():
-            score = len(pdv_norm)
-            if score > melhor_score:
-                melhor_score = score
-                melhor_id = pid
-        elif pdv_norm in razao_norm:
-            score = len(pdv_norm) - 1
-            if score > melhor_score:
-                melhor_score = score
-                melhor_id = pid
+    for pid, _, pdv_norm, razao_cad in indice:
+        for chave in (pdv_norm, razao_cad):
+            if not chave:
+                continue
+            if razao_norm == chave:
+                return pid
+            segura = len(chave) >= _min_chars or len(chave.split()) >= _min_tok
+            if segura and razao_norm.startswith(chave + " "):
+                score = len(chave)
+                if score > melhor_score:
+                    melhor_score = score
+                    melhor_id = pid
     return melhor_id
 
 

@@ -15,18 +15,48 @@ from ..parceiros import indice_parceiros, normalizar_razao, resolver_parceiro_id
 from tickets.models import Parceiro
 
 
-def _razao_casa_com_chaves(razao_norm: str, chaves_norm: set[str]) -> bool:
-    """Casa razão da planilha com chaves do PDV (igualdade ou prefixo)."""
-    if not razao_norm:
+# Prefixo curto ("ALFA", "FENIX") não pode roubar razão longa ("ALFA E OMEGA…").
+_MIN_CHARS_PREFIXO = 10
+_MIN_TOKENS_PREFIXO = 2
+
+
+def _chave_aceita_prefixo(chave: str) -> bool:
+    """Só permite match por prefixo se a chave tiver peso suficiente."""
+    if not chave:
         return False
-    if razao_norm in chaves_norm:
-        return True
-    for chave in chaves_norm:
-        if not chave or len(chave) < 3:
-            continue
-        if razao_norm.startswith(chave + " ") or chave.startswith(razao_norm + " "):
-            return True
-    return False
+    return len(chave) >= _MIN_CHARS_PREFIXO or len(chave.split()) >= _MIN_TOKENS_PREFIXO
+
+
+def _score_match_chave(razao_norm: str, chave: str) -> int:
+    """Pontua match: exato >> prefixo substantivo. 0 = sem match."""
+    if not razao_norm or not chave:
+        return 0
+    if razao_norm == chave:
+        return 10_000 + len(chave)
+    # Cadastro é prefixo da razão da planilha (ex.: BARUCH TELECOM… → … LTDA já normalizado).
+    if _chave_aceita_prefixo(chave) and razao_norm.startswith(chave + " "):
+        return 1_000 + len(chave)
+    return 0
+
+
+def _razao_casa_com_chaves(razao_norm: str, chaves_norm: set[str]) -> bool:
+    """Casa razão da planilha com chaves do PDV (igualdade ou prefixo substantivo)."""
+    return any(_score_match_chave(razao_norm, c) > 0 for c in chaves_norm)
+
+
+def _melhor_pid_por_chaves(
+    razao_norm: str, chaves_por_pid: dict[int, set[str]]
+) -> int | None:
+    """Entre vários PDVs, vence a chave mais específica (mais longa / exata)."""
+    melhor_pid = None
+    melhor_score = 0
+    for pid, chaves in chaves_por_pid.items():
+        for chave in chaves:
+            score = _score_match_chave(razao_norm, chave)
+            if score > melhor_score:
+                melhor_score = score
+                melhor_pid = pid
+    return melhor_pid
 
 
 def _norm_texto(v) -> str:
@@ -594,9 +624,9 @@ def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
             n = normalizar_razao(str(bruto))
             if not n:
                 return None
-            for pid, chaves in chaves_por_pid.items():
-                if _razao_casa_com_chaves(n, chaves):
-                    return pid
+            pid = _melhor_pid_por_chaves(n, chaves_por_pid)
+            if pid is not None:
+                return pid
             return resolver_parceiro_id(str(bruto), indice)
 
         _atualizar_progresso_lote(lote, progresso=12, etapa="Classificando razões…")

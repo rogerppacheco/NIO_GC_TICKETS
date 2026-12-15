@@ -148,6 +148,31 @@ class ParceiroMatchTests(TestCase):
         self.assertIn(normalizar_pdv("ACM COMERCIO"), eqs)
         self.assertIn(normalizar_pdv("SUPORTE SMART"), eqs)
 
+    def test_prefixo_curto_nao_rouba_razao_longa(self):
+        """ALFA / FENIX / JS não podem casar pedaço de razão de outro PDV."""
+        alfa_curto = Parceiro.objects.create(codigo_pdv="alfa1", nome="ALFA")
+        alfa_omega = Parceiro.objects.create(
+            codigo_pdv="alfa2",
+            nome="ALFA&OMEGA",
+            razao_social="ALFA E OMEGA TELECOM LTDA",
+        )
+        fenix = Parceiro.objects.create(codigo_pdv="fen1", nome="FENIX")
+        js = Parceiro.objects.create(codigo_pdv="js1", nome="JS")
+
+        self.assertEqual(
+            resolver_parceiro_id("ALFA E OMEGA TELECOM LTDA"),
+            alfa_omega.id,
+        )
+        self.assertEqual(resolver_parceiro_id("ALFA"), alfa_curto.id)
+        self.assertIsNone(
+            resolver_parceiro_id("FENIX TELECOMUNICACOES LTDA"),
+        )
+        self.assertIsNone(
+            resolver_parceiro_id("JS TELECOM SOLUCOES LTDA"),
+        )
+        self.assertEqual(resolver_parceiro_id("FENIX"), fenix.id)
+        self.assertEqual(resolver_parceiro_id("JS"), js.id)
+
 
 class SysmapImportTests(TestCase):
     def setUp(self):
@@ -4134,6 +4159,67 @@ class ComissionamentoTests(TestCase):
         self.assertGreaterEqual(resumo["pdvs"], 1)
         self.assertTrue(
             RelatorioComissionamento.objects.filter(parceiro=baruch).exists()
+        )
+
+    def test_comissionamento_nao_atribui_alfa_omega_ao_pdv_alfa(self):
+        """Razão ALFA E OMEGA… não pode ir para o PDV fantasia ALFA (prefixo curto)."""
+        from gestao.models import LoteImportacao, RelatorioComissionamento
+        from gestao.pipelines.comissionamento import processar_comissionamento
+
+        alfa = Parceiro.objects.create(codigo_pdv="a1", nome="ALFA", razao_social="")
+        alfa_omega = Parceiro.objects.create(
+            codigo_pdv="a2",
+            nome="ALFA&OMEGA",
+            razao_social="ALFA E OMEGA TELECOM LTDA",
+        )
+        wb = Workbook()
+        ws_p = wb.active
+        ws_p.title = "PEDIDO"
+        ws_p.append(
+            [
+                "DOCUMENTO DE COMPRAS",
+                "ITEM",
+                "VALOR",
+                "FORNECEDOR",
+                "RAZAO SOCIAL",
+                "CNPJ",
+                "CANAL",
+                "CENTRO",
+                "CICLO",
+            ]
+        )
+        ws_p.append(
+            [
+                "4500166663",
+                "10",
+                "30470,00",
+                "H",
+                "ALFA E OMEGA TELECOM LTDA",
+                "62463154000177",
+                "PAP",
+                "140",
+                "202612",
+            ]
+        )
+        ws_l = wb.create_sheet("LINHA_A_LINHA")
+        ws_l.append(["RAZAO SOCIAL", "SUB_EVENTO", "COMISSAO"])
+        ws_l.append(["ALFA E OMEGA TELECOM LTDA", "ATIVACAO", "100,00"])
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        buf.name = "alfa.xlsx"
+
+        lote = LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="alfa.xlsx",
+            ok=True,
+        )
+        processar_comissionamento(buf, "alfa.xlsx", lote)
+        self.assertFalse(
+            RelatorioComissionamento.objects.filter(parceiro=alfa).exists()
+        )
+        self.assertTrue(
+            RelatorioComissionamento.objects.filter(parceiro=alfa_omega).exists()
         )
 
     def test_enviar_pdv_usa_relatorio_do_lote_exibido_nao_o_mais_recente(self):
