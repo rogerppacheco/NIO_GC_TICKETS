@@ -18,15 +18,63 @@
 </div>
 
 <div class="panel" style="margin-bottom:1rem">
+  <div class="panel-h"><h2>Compromisso, plano Nio e gaps</h2></div>
+  <div class="panel-b">
+    <p class="help" style="margin-top:0">
+      Compromisso é a Meta VB lançada pelo parceiro.
+      Plano Nio é a meta VL do mês, da base de acompanhamento, aberta pelo peso DU_REG do dia.
+      Realizado OSAB conta as vendas do dia no critério de VL.
+      Gap plano = realizado OSAB − plano Nio.
+      Gap compromisso = realizado OSAB − compromisso do parceiro.
+      Os gaps do mês comparam o realizado até a última OSAB com o plano e o compromisso desses mesmos dias.
+    </p>
+    {% if not comparativo.tem_plano_nio %}
+    <p class="help">Este PDV não tem meta VL do mês na base de acompanhamento. O plano Nio e o gap do plano ficam em branco até a meta entrar.</p>
+    {% endif %}
+    {% if not comparativo.osab_disponivel %}
+    <p class="help">A OSAB deste mês ainda não tem vendas carregadas. O realizado e os gaps aparecem depois da importação.</p>
+    {% elif comparativo.corte_osab %}
+    <p class="help">Realizado OSAB até {{ comparativo.corte_osab|date:"d/m/Y" }}. Dias seguintes ficam em branco.</p>
+    {% endif %}
+    <div class="plano-comp-totais">
+      <div><span>Compromisso mês</span><strong>{{ comparativo.totais.compromisso }}</strong></div>
+      <div><span>Plano Nio mês</span><strong>{% if comparativo.totais.plano_nio != None %}{{ comparativo.totais.plano_nio|floatformat:1 }}{% else %}—{% endif %}</strong></div>
+      <div><span>Real OSAB mês</span><strong>{% if comparativo.totais.real_osab != None %}{{ comparativo.totais.real_osab }}{% else %}—{% endif %}</strong></div>
+      <div><span>Gap compromisso × plano</span><strong class="{% if comparativo.totais.gap_promessa != None and comparativo.totais.gap_promessa < 0 %}gap-neg{% elif comparativo.totais.gap_promessa != None and comparativo.totais.gap_promessa > 0 %}gap-pos{% endif %}">{% if comparativo.totais.gap_promessa != None %}{{ comparativo.totais.gap_promessa|floatformat:1 }}{% else %}—{% endif %}</strong></div>
+      <div><span>Gap plano até a OSAB</span><strong class="{% if comparativo.totais.gap_plano != None and comparativo.totais.gap_plano < 0 %}gap-neg{% elif comparativo.totais.gap_plano != None and comparativo.totais.gap_plano > 0 %}gap-pos{% endif %}">{% if comparativo.totais.gap_plano != None %}{{ comparativo.totais.gap_plano|floatformat:1 }}{% else %}—{% endif %}</strong></div>
+      <div><span>Gap compromisso até a OSAB</span><strong class="{% if comparativo.totais.gap_compromisso != None and comparativo.totais.gap_compromisso < 0 %}gap-neg{% elif comparativo.totais.gap_compromisso != None and comparativo.totais.gap_compromisso > 0 %}gap-pos{% endif %}">{% if comparativo.totais.gap_compromisso != None %}{{ comparativo.totais.gap_compromisso|floatformat:1 }}{% else %}—{% endif %}</strong></div>
+    </div>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:1rem">
   <div class="panel-h"><h2>01–20 · Escala e metas (aceleração)</h2></div>
   <div class="panel-b" style="overflow-x:auto">
-    <table class="table" style="width:100%;min-width:420px">
-      <thead><tr><th>Data</th><th>Vendedores</th><th>Vendas VB DU</th></tr></thead>
+    <table class="table" style="width:100%;min-width:860px">
+      <thead>
+        <tr>
+          <th>Data</th>
+          <th>Vendedores</th>
+          <th>Compromisso</th>
+          <th>Plano Nio</th>
+          <th>Realizado OSAB</th>
+          <th>Gap plano</th>
+          <th>Gap compromisso</th>
+        </tr>
+      </thead>
       <tbody>
         {% for L in linhas_01_20 %}
-        <tr><td>{{ L.label }}</td><td>{{ L.escala|default:"0" }}</td><td>{{ L.meta|default:"0" }}</td></tr>
+        <tr>
+          <td>{{ L.label }}</td>
+          <td>{{ L.escala|default:"0" }}</td>
+          <td>{{ L.compromisso|default:"0" }}</td>
+          <td>{% if L.plano_nio != None %}{{ L.plano_nio|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td>{% if L.real_osab != None %}{{ L.real_osab }}{% else %}—{% endif %}</td>
+          <td class="{% if L.gap_plano != None and L.gap_plano < 0 %}gap-neg{% elif L.gap_plano != None and L.gap_plano > 0 %}gap-pos{% endif %}">{% if L.gap_plano != None %}{{ L.gap_plano|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td class="{% if L.gap_compromisso != None and L.gap_compromisso < 0 %}gap-neg{% elif L.gap_compromisso != None and L.gap_compromisso > 0 %}gap-pos{% endif %}">{% if L.gap_compromisso != None %}{{ L.gap_compromisso|floatformat:2 }}{% else %}—{% endif %}</td>
+        </tr>
         {% empty %}
-        <tr><td colspan="3" class="help">Sem dias neste bloco.</td></tr>
+        <tr><td colspan="7" class="help">Sem dias neste bloco.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -59,13 +107,31 @@
 <div class="panel" style="margin-bottom:1rem">
   <div class="panel-h"><h2>21–31 · Escala e metas (sustentação)</h2></div>
   <div class="panel-b" style="overflow-x:auto">
-    <table class="table" style="width:100%;min-width:420px">
-      <thead><tr><th>Data</th><th>Vendedores</th><th>Vendas VB DU</th></tr></thead>
+    <table class="table" style="width:100%;min-width:860px">
+      <thead>
+        <tr>
+          <th>Data</th>
+          <th>Vendedores</th>
+          <th>Compromisso</th>
+          <th>Plano Nio</th>
+          <th>Realizado OSAB</th>
+          <th>Gap plano</th>
+          <th>Gap compromisso</th>
+        </tr>
+      </thead>
       <tbody>
         {% for L in linhas_21_31 %}
-        <tr><td>{{ L.label }}</td><td>{{ L.escala|default:"0" }}</td><td>{{ L.meta|default:"0" }}</td></tr>
+        <tr>
+          <td>{{ L.label }}</td>
+          <td>{{ L.escala|default:"0" }}</td>
+          <td>{{ L.compromisso|default:"0" }}</td>
+          <td>{% if L.plano_nio != None %}{{ L.plano_nio|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td>{% if L.real_osab != None %}{{ L.real_osab }}{% else %}—{% endif %}</td>
+          <td class="{% if L.gap_plano != None and L.gap_plano < 0 %}gap-neg{% elif L.gap_plano != None and L.gap_plano > 0 %}gap-pos{% endif %}">{% if L.gap_plano != None %}{{ L.gap_plano|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td class="{% if L.gap_compromisso != None and L.gap_compromisso < 0 %}gap-neg{% elif L.gap_compromisso != None and L.gap_compromisso > 0 %}gap-pos{% endif %}">{% if L.gap_compromisso != None %}{{ L.gap_compromisso|floatformat:2 }}{% else %}—{% endif %}</td>
+        </tr>
         {% empty %}
-        <tr><td colspan="3" class="help">Sem dias neste bloco.</td></tr>
+        <tr><td colspan="7" class="help">Sem dias neste bloco.</td></tr>
         {% endfor %}
       </tbody>
     </table>

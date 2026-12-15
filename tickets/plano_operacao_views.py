@@ -34,6 +34,7 @@ from tickets.plano_operacao_service import (
     enviar_whatsapp_empresario_plano,
     exportar_excel,
     mensagem_plano_whatsapp,
+    montar_comparativo_diario,
     montar_painel_acompanhamento,
     normalizar_acoes,
     pode_gerir_campanha,
@@ -45,12 +46,14 @@ from tickets.plano_operacao_service import (
 from tickets.views import _exigir_contato_portal
 
 
-def _linhas_grade(dias, plano: PlanoOperacaoResposta | None) -> list[dict]:
+def _linhas_grade(dias, plano: PlanoOperacaoResposta | None, comparativo: dict | None = None) -> list[dict]:
     escala = (plano.escala_diaria if plano else None) or {}
     metas = (plano.metas_vb_du if plano else None) or {}
+    por_dia = (comparativo or {}).get("por_dia") or {}
     linhas = []
     for dia in dias:
         k = chave_data(dia)
+        extra = por_dia.get(k) or {}
         linhas.append(
             {
                 "chave": k,
@@ -58,6 +61,12 @@ def _linhas_grade(dias, plano: PlanoOperacaoResposta | None) -> list[dict]:
                 "dia": dia.day,
                 "escala": escala.get(k, ""),
                 "meta": metas.get(k, ""),
+                "compromisso": extra.get("compromisso", metas.get(k, "")),
+                "plano_nio": extra.get("plano_nio"),
+                "real_osab": extra.get("real_osab"),
+                "gap_plano": extra.get("gap_plano"),
+                "gap_compromisso": extra.get("gap_compromisso"),
+                "gap_promessa": extra.get("gap_promessa"),
             }
         )
     return linhas
@@ -372,6 +381,7 @@ def plano_operacao_whatsapp(request: HttpRequest) -> HttpResponse:
 def _ctx_detalhe(plano: PlanoOperacaoResposta, pode_revisar: bool) -> dict:
     checkpoint = plano.checkpoint or {}
     reforco = plano.reforco_18_12 or {}
+    comparativo = montar_comparativo_diario(plano, plano.campanha)
     checkpoint_rows = []
     for chave, label in CHECKPOINT_LINHAS:
         bloco = checkpoint.get(chave) if isinstance(checkpoint.get(chave), dict) else {}
@@ -389,8 +399,9 @@ def _ctx_detalhe(plano: PlanoOperacaoResposta, pode_revisar: bool) -> dict:
     return {
         "plano": plano,
         "campanha": plano.campanha,
-        "linhas_01_20": _linhas_grade(plano.campanha.datas_01_20(), plano),
-        "linhas_21_31": _linhas_grade(plano.campanha.datas_21_31(), plano),
+        "linhas_01_20": _linhas_grade(plano.campanha.datas_01_20(), plano, comparativo),
+        "linhas_21_31": _linhas_grade(plano.campanha.datas_21_31(), plano, comparativo),
+        "comparativo": comparativo,
         "acoes_01_20": normalizar_acoes(plano.acoes_01_20, minimo=0),
         "acoes_21_31": normalizar_acoes(plano.acoes_21_31, minimo=0),
         "checkpoint_rows": checkpoint_rows,

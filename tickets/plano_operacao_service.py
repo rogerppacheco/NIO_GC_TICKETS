@@ -338,6 +338,187 @@ def _soma_mapa_dias(mapa: dict | None, dias: list[date]) -> int:
     return total
 
 
+# Pesos DU_REG de dezembro/2026 da BASE de acompanhamento.
+# Usados só quando o calendário fiscal do mês ainda não foi carregado.
+PESOS_VL_DEZ_2026 = {
+    1: 1.0,
+    2: 1.0,
+    3: 1.0,
+    4: 1.0,
+    5: 0.406451,
+    6: 0.030653,
+    7: 1.0,
+    8: 1.0,
+    9: 1.0,
+    10: 1.0,
+    11: 1.0,
+    12: 0.406451,
+    13: 0.030653,
+    14: 1.0,
+    15: 1.0,
+    16: 1.0,
+    17: 1.0,
+    18: 1.0,
+    19: 0.406451,
+    20: 0.030653,
+    21: 1.0,
+    22: 1.0,
+    23: 1.0,
+    24: 0.152351,
+    25: 0.010000,
+    26: 0.339478,
+    27: 0.030653,
+    28: 0.738793,
+    29: 0.738793,
+    30: 0.738793,
+    31: 0.100106,
+}
+
+
+def _pesos_e_meta_nio(parceiro, ano: int, mes: int) -> tuple[dict[int, float], float, float, str]:
+    """Pesos VL do mês, meta VL do PDV, soma dos pesos e origem do calendário."""
+    from gestao.models import ConfiguracaoOSAB
+    from gestao.pipelines.calendario import pesos_do_mes
+    from gestao.pipelines.osab import _resolver_pesos
+
+    cfg = ConfiguracaoOSAB.objects.filter(parceiro=parceiro, ano=ano, mes=mes).first()
+    meta = float(cfg.meta_vl or 0) if cfg else 0.0
+    origem = ""
+    pesos: dict[int, float] = {}
+    du = 0.0
+
+    if cfg:
+        brutos, _gr, du_cfg, _du_gr = _resolver_pesos(cfg, ano, mes)
+        if brutos and float(du_cfg or 0) > 0:
+            pesos = {int(k): float(v or 0) for k, v in brutos.items()}
+            du = float(du_cfg)
+            origem = "configuracao"
+
+    if not pesos:
+        cal = pesos_do_mes(ano, mes)
+        if cal and float(cal.get("du_vl") or 0) > 0:
+            pesos = {int(k): float(v or 0) for k, v in cal["vl"].items()}
+            du = float(cal["du_vl"])
+            origem = "calendario"
+
+    if not pesos and ano == 2026 and mes == 12:
+        pesos = dict(PESOS_VL_DEZ_2026)
+        du = round(sum(pesos.values()), 6)
+        origem = "base_dezembro"
+
+    if du <= 0 and pesos:
+        du = float(sum(pesos.values()))
+    return pesos, meta, du, origem
+
+
+def _real_osab_por_dia(parceiro, inicio: date, fim: date) -> tuple[dict[date, int], bool, date | None]:
+    from django.db.models import Count, Q
+    from django.db.models.functions import TruncDate
+
+    from gestao.models import VendaOSAB
+    from gestao.pipelines.osab import STATUS_IGNORADOS
+
+    no_mes = VendaOSAB.objects.filter(
+        data_abertura__date__gte=inicio,
+        data_abertura__date__lte=fim,
+    )
+    disponivel = no_mes.exists()
+    if not disponivel:
+        return {}, False, None
+    ultimo = no_mes.order_by("-data_abertura").values_list("data_abertura", flat=True).first()
+    corte = timezone.localtime(ultimo).date() if ultimo else None
+
+    qs = (
+        no_mes.filter(Q(parceiro=parceiro) | Q(pdv_sap=str(parceiro.codigo_pdv).strip()))
+        .exclude(situacao="")
+        .exclude(situacao__in=STATUS_IGNORADOS)
+        .annotate(dia=TruncDate("data_abertura"))
+        .values("dia")
+        .annotate(n=Count("id"))
+    )
+    por_dia: dict[date, int] = {}
+    for row in qs:
+        dia = row["dia"]
+        if dia:
+            por_dia[dia] = int(row["n"] or 0)
+    return por_dia, True, corte
+
+
+def _gap(real, referencia):
+    if real is None or referencia is None:
+        return None
+    return round(float(real) - float(referencia), 2)
+
+
+def montar_comparativo_diario(plano: PlanoOperacaoResposta, campanha: CampanhaFormulario) -> dict[str, Any]:
+    """Compromisso do parceiro, plano Nio rateado e gaps diários."""
+    dias = campanha.datas_operacao()
+    ano = campanha.data_inicio.year
+    mes = campanha.data_inicio.month
+    pesos, meta, du, origem = _pesos_e_meta_nio(plano.parceiro, ano, mes)
+    real_por_dia, osab_disponivel, corte_osab = _real_osab_por_dia(
+        plano.parceiro, campanha.data_inicio, campanha.data_fim
+    )
+    metas = plano.metas_vb_du or {}
+    por_dia: dict[str, dict] = {}
+    tot_comp = 0.0
+    tot_plano = 0.0
+    tot_real = 0
+    tot_comp_ate = 0.0
+    tot_plano_ate = 0.0
+    hoje = timezone.localdate()
+
+    for dia in dias:
+        chave = chave_data(dia)
+        compromisso = int(metas.get(chave, 0) or 0)
+        peso = float(pesos.get(dia.day, 0) or 0)
+        plano_nio = round(meta * peso / du, 2) if meta > 0 and du > 0 else None
+        dia_fechado = corte_osab is not None and dia <= corte_osab and dia <= hoje
+        real = int(real_por_dia.get(dia, 0)) if osab_disponivel and dia_fechado else None
+        por_dia[chave] = {
+            "compromisso": compromisso,
+            "plano_nio": plano_nio,
+            "real_osab": real,
+            "gap_plano": _gap(real, plano_nio),
+            "gap_compromisso": _gap(real, compromisso),
+            "gap_promessa": (
+                round(float(compromisso) - float(plano_nio), 2) if plano_nio is not None else None
+            ),
+            "peso": peso,
+        }
+        tot_comp += compromisso
+        if plano_nio is not None:
+            tot_plano += plano_nio
+        if real is not None:
+            tot_real += real
+            tot_comp_ate += compromisso
+            if plano_nio is not None:
+                tot_plano_ate += plano_nio
+
+    return {
+        "por_dia": por_dia,
+        "meta_nio": meta if meta > 0 else None,
+        "du_mes": du if du > 0 else None,
+        "origem_pesos": origem,
+        "osab_disponivel": osab_disponivel,
+        "corte_osab": corte_osab,
+        "tem_plano_nio": meta > 0 and du > 0,
+        "totais": {
+            "compromisso": int(tot_comp),
+            "plano_nio": round(tot_plano, 2) if meta > 0 and du > 0 else None,
+            "real_osab": tot_real if osab_disponivel else None,
+            "gap_plano": _gap(
+                tot_real if osab_disponivel else None,
+                tot_plano_ate if meta > 0 else None,
+            ),
+            "gap_compromisso": _gap(tot_real if osab_disponivel else None, tot_comp_ate),
+            "gap_promessa": (
+                round(tot_comp - tot_plano, 2) if meta > 0 and du > 0 else None
+            ),
+        },
+    }
+
+
 def avaliar_preenchimento(
     plano: PlanoOperacaoResposta | None, campanha: CampanhaFormulario
 ) -> dict[str, Any]:

@@ -8,6 +8,9 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from django.utils import timezone
 
 from tickets.models import (
@@ -496,6 +499,101 @@ class PlanoOperacaoTests(TestCase):
         self.assertIn(reverse("plano_operacao_painel"), r["Location"])
         enviar.assert_called_once()
         self.assertIn("compromisso firmado", enviar.call_args.args[1])
+
+    def test_detalhe_mostra_plano_nio_e_gaps(self):
+        from gestao.models import ConfiguracaoOSAB, VendaOSAB
+        from tickets.plano_operacao_service import PESOS_VL_DEZ_2026, montar_comparativo_diario
+
+        dia1 = self.campanha.data_inicio
+        dia5 = self.campanha.data_inicio.replace(day=5)
+        du = round(sum(PESOS_VL_DEZ_2026.values()), 6)
+        ConfiguracaoOSAB.objects.create(
+            parceiro=self.pdv,
+            ano=dia1.year,
+            mes=dia1.month,
+            meta_vl=212,
+        )
+        meta_gravada = 212.0
+        plano_dia1 = round(meta_gravada * PESOS_VL_DEZ_2026[1] / du, 2)
+        plano_dia5 = round(meta_gravada * PESOS_VL_DEZ_2026[5] / du, 2)
+
+        plano = PlanoOperacaoResposta.objects.create(
+            campanha=self.campanha,
+            parceiro=self.pdv,
+            status=PlanoOperacaoResposta.Status.ENVIADO,
+            responsavel_nome="Maria",
+            metas_vb_du={
+                chave_data(dia1): 8,
+                chave_data(dia5): 3,
+            },
+        )
+        tz = ZoneInfo("America/Sao_Paulo")
+        VendaOSAB.objects.create(
+            pedido="PO-REAL-1",
+            pdv_nome=self.pdv.nome,
+            pdv_sap=self.pdv.codigo_pdv,
+            parceiro=self.pdv,
+            data_abertura=datetime(dia1.year, dia1.month, dia1.day, 10, 0, tzinfo=tz),
+            situacao="Concluído",
+        )
+        VendaOSAB.objects.create(
+            pedido="PO-REAL-2",
+            pdv_nome=self.pdv.nome,
+            pdv_sap=self.pdv.codigo_pdv,
+            parceiro=self.pdv,
+            data_abertura=datetime(dia1.year, dia1.month, dia1.day, 16, 0, tzinfo=tz),
+            situacao="Em andamento",
+        )
+        VendaOSAB.objects.create(
+            pedido="PO-IGNORADA",
+            pdv_nome=self.pdv.nome,
+            pdv_sap=self.pdv.codigo_pdv,
+            parceiro=self.pdv,
+            data_abertura=datetime(dia1.year, dia1.month, dia1.day, 18, 0, tzinfo=tz),
+            situacao="Draft-PAYMENT_STATUS_FAILED",
+        )
+        # Outro PDV no mês deixa a OSAB disponível, sem entrar no real deste parceiro.
+        VendaOSAB.objects.create(
+            pedido="PO-OUTRO-1",
+            pdv_nome="Outro PDV",
+            pdv_sap="999999",
+            data_abertura=datetime(dia5.year, dia5.month, dia5.day, 11, 0, tzinfo=tz),
+        )
+
+        comparativo = montar_comparativo_diario(plano, self.campanha)
+        linha1 = comparativo["por_dia"][chave_data(dia1)]
+        linha5 = comparativo["por_dia"][chave_data(dia5)]
+        self.assertEqual(comparativo["origem_pesos"], "base_dezembro")
+        self.assertTrue(comparativo["osab_disponivel"])
+        self.assertEqual(linha1["compromisso"], 8)
+        self.assertEqual(linha1["plano_nio"], plano_dia1)
+        self.assertEqual(linha1["real_osab"], 2)
+        self.assertEqual(linha1["gap_plano"], round(2 - plano_dia1, 2))
+        self.assertEqual(linha1["gap_compromisso"], round(2 - 8, 2))
+        self.assertEqual(linha1["gap_promessa"], round(8 - plano_dia1, 2))
+        self.assertEqual(linha5["real_osab"], 0)
+        self.assertEqual(linha5["plano_nio"], plano_dia5)
+        self.assertEqual(linha5["gap_plano"], round(0 - plano_dia5, 2))
+        self.assertEqual(linha5["gap_compromisso"], -3)
+        dia_futuro = self.campanha.data_fim
+        linha_futura = comparativo["por_dia"][chave_data(dia_futuro)]
+        self.assertIsNone(linha_futura["real_osab"])
+        self.assertIsNone(linha_futura["gap_plano"])
+        self.assertIsNone(linha_futura["gap_compromisso"])
+        self.assertIsNotNone(linha_futura["plano_nio"])
+        self.assertEqual(comparativo["totais"]["compromisso"], 11)
+        self.assertEqual(comparativo["totais"]["real_osab"], 2)
+        self.assertEqual(comparativo["corte_osab"], dia5)
+
+        self.client.force_login(self.spec)
+        r = self.client.get(reverse("plano_operacao_detalhe", args=[plano.pk]))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Plano Nio")
+        self.assertContains(r, "Realizado OSAB")
+        self.assertContains(r, "Gap plano")
+        self.assertContains(r, "Gap compromisso")
+        self.assertContains(r, "Compromisso")
+        self.assertContains(r, f"{plano_dia1:.2f}".replace(".", ","))
 
     def test_gestor_toggle_e_export(self):
         PlanoOperacaoResposta.objects.create(

@@ -751,6 +751,21 @@ body.page-fila .messages li {
 .table tbody tr:hover { background: #f6faf8; }
 .table tr:hover td { background: #f8fafb; }
 .table a.protocolo { font-weight: 800; color: var(--ink); }
+.gap-neg { color: #9f1239; font-weight: 700; }
+.gap-pos { color: #166534; font-weight: 700; }
+.plano-comp-totais {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.plano-comp-totais div {
+  border: 1px solid var(--line);
+  background: #f8fafc;
+  padding: 0.7rem 0.8rem;
+}
+.plano-comp-totais span { display: block; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #3d4d5c; }
+.plano-comp-totais strong { display: block; margin-top: 0.2rem; font-size: 1.15rem; }
 
 .pill {
   display: inline-flex; align-items: center; gap: 0.3rem;
