@@ -293,6 +293,8 @@ def _reservar_lote_comissionamento(request, arquivo_nome: str) -> tuple[LoteImpo
     """
     with transaction.atomic():
         _expirar_lotes_comissionamento_travados()
+        # Sem select_related: Postgres rejeita FOR UPDATE no lado nullable
+        # de OUTER JOIN (criado_por é FK null=True).
         pendente = (
             LoteImportacao.objects.select_for_update()
             .filter(
@@ -300,7 +302,6 @@ def _reservar_lote_comissionamento(request, arquivo_nome: str) -> tuple[LoteImpo
                 ok=False,
                 resumo__status__in=["enfileirado", "processando"],
             )
-            .select_related("criado_por")
             .order_by("-criado_em", "-id")
             .first()
         )
