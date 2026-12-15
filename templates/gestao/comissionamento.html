@@ -9,46 +9,134 @@
   </div>
 </div>
 
-{% if lote_pendente %}
-<div class="panel" style="margin-bottom:1rem;background:#fff7ed;border-color:#fed7aa;">
-  <div class="panel-h"><h2>Importação em andamento</h2></div>
-  <div class="panel-b" style="color:#9a3412;">
-    <p style="margin:0 0 0.4rem">
-      Processando <strong>{{ lote_pendente.arquivo_nome }}</strong>
-      {% if lote_pendente.criado_por %}
-        · iniciado por
-        <strong>{{ lote_pendente.criado_por.get_full_name|default:lote_pendente.criado_por.username }}</strong>
-      {% endif %}
-      · {{ lote_pendente.criado_em|date:"d/m/Y H:i" }}.
-    </p>
-    <p class="help" style="margin:0;color:#9a3412;">
-      A trava é global: aguarde concluir. Um único ciclo vale para <strong>todas as gerências</strong>.
-      {% if lote_pendente.resumo.etapa %} Etapa: {{ lote_pendente.resumo.etapa }}.{% endif %}
-    </p>
-  </div>
-</div>
-{% include "gestao/_ultima_importacao.html" %}
-{% elif form %}
+{% if form or lote_pendente %}
 <div class="panel" style="margin-bottom:1rem">
   <div class="panel-h"><h2>Importar ciclo</h2></div>
   <div class="panel-b">
-    <form method="post" enctype="multipart/form-data">
+    {% if form %}
+    <form method="post" enctype="multipart/form-data" id="comiss-import-form">
       {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
       {{ form.arquivo }}
-      <label style="display:block;margin-top:0.7rem">
-        <input type="checkbox" name="enviar_whatsapp" value="1" {% if syncwa_ok %}{% else %}disabled{% endif %}>
-        Enviar WhatsApp após processar (anexo + resumo)
-      </label>
-      <button class="btn btn-primary" type="submit" style="margin-top:0.7rem">Processar comissionamento</button>
+      <button
+        class="btn btn-primary import-progress-btn"
+        type="submit"
+        id="comiss-import-btn"
+        style="margin-top:0.7rem"
+        data-status-url="{% url 'gestao_comissionamento_status' %}"
+        data-pending="0"
+        aria-live="polite"
+      >
+        <span class="import-progress-btn__fill" id="comiss-import-fill" style="width:0%"></span>
+        <span class="import-progress-btn__label" id="comiss-import-label">Processar comissionamento</span>
+      </button>
     </form>
+    {% else %}
+      {% with pct=lote_pendente.resumo.progresso|default:0 %}
+      <button
+        class="btn btn-primary import-progress-btn is-busy"
+        type="button"
+        id="comiss-import-btn"
+        style="margin-top:0.7rem"
+        disabled
+        data-status-url="{% url 'gestao_comissionamento_status' %}"
+        data-pending="1"
+        aria-live="polite"
+      >
+        <span class="import-progress-btn__fill" id="comiss-import-fill" style="width:{{ pct }}%"></span>
+        <span class="import-progress-btn__label" id="comiss-import-label">
+          {{ pct }}%{% if lote_pendente.resumo.etapa %} · {{ lote_pendente.resumo.etapa }}{% endif %}
+        </span>
+      </button>
+      {% endwith %}
+    {% endif %}
+    {% if lote_pendente %}
+    <p class="help import-progress-status" id="comiss-import-status" style="color:var(--warn,#b45309);margin-top:0.6rem">
+      Importando <strong>{{ lote_pendente.arquivo_nome }}</strong>
+      {% if lote_pendente.criado_por %}
+        · {{ lote_pendente.criado_por.get_full_name|default:lote_pendente.criado_por.username }}
+      {% endif %}
+      · {{ lote_pendente.criado_em|date:"d/m/Y H:i" }}.
+      Trava global — um ciclo vale para todas as gerências.
+    </p>
+    {% else %}
+    <p class="help import-progress-status" id="comiss-import-status" hidden></p>
+    {% endif %}
     {% include "gestao/_ultima_importacao.html" %}
     <p class="help" style="margin-top:0.6rem">
-      Cadastre a <strong>Razão social</strong> em <a href="{% url 'parceiros' %}">Parceiros</a>
-      (igual ao Sysmap/Supply e ao ciclo de comissionamento). O import separa um arquivo por PDV com razão cadastrada.
+      Cadastre a <strong>Razão social</strong> em <a href="{% url 'parceiros' %}">Parceiros</a>.
+      O processamento roda em <strong>segundo plano (Celery)</strong> para não estourar memória.
       <strong>Um upload vale para todas as gerências</strong>; as abas Meus/Outros/Todos só filtram a visualização e o envio.
     </p>
   </div>
 </div>
+<script>
+(function() {
+  const importBtn = document.getElementById('comiss-import-btn');
+  const importFill = document.getElementById('comiss-import-fill');
+  const importLabel = document.getElementById('comiss-import-label');
+  const importStatus = document.getElementById('comiss-import-status');
+  const importForm = document.getElementById('comiss-import-form');
+  let seenPending = false;
+
+  function setBusy(busy, pct, label, detail, tone) {
+    if (!importBtn) return;
+    importBtn.classList.toggle('is-busy', !!busy);
+    importBtn.disabled = !!busy;
+    if (importFill) importFill.style.width = Math.max(0, Math.min(100, pct || 0)) + '%';
+    if (importLabel) importLabel.textContent = label || (busy ? 'Importando…' : 'Processar comissionamento');
+    if (importStatus && detail) {
+      importStatus.hidden = false;
+      importStatus.textContent = detail;
+      importStatus.style.color = tone || '';
+    }
+  }
+
+  async function pollStatus() {
+    if (!importBtn) return;
+    const url = importBtn.dataset.statusUrl;
+    if (!url) return;
+    try {
+      const res = await fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.pending) {
+        seenPending = true;
+        const pct = data.progresso || 0;
+        const etapa = data.etapa || 'Processando…';
+        setBusy(true, pct, pct + '% · ' + etapa, 'Importando ' + (data.arquivo || 'ciclo') + ' · ' + etapa, 'var(--warn,#b45309)');
+        return;
+      }
+      if (seenPending || importBtn.dataset.pending === '1') {
+        if (data.status === 'ok') {
+          setBusy(true, 100, '100% · Concluído', 'Ciclo concluído: ' + (data.pdvs || 0) + ' PDV(s).', '');
+          window.setTimeout(function() { window.location.reload(); }, 700);
+          return;
+        }
+        if (data.status === 'erro') {
+          setBusy(false, 0, 'Processar comissionamento', data.erro || 'Falha no comissionamento.', '#b91c1c');
+          importBtn.dataset.pending = '0';
+        }
+      }
+    } catch (e) { /* rede transitória */ }
+  }
+
+  if (importForm && importBtn) {
+    importForm.addEventListener('submit', function() {
+      const fileInput = importForm.querySelector('input[type="file"]');
+      if (fileInput && !fileInput.files.length) return;
+      setBusy(true, 2, 'Enviando arquivo…', 'Enviando planilha para a fila…', 'var(--warn,#b45309)');
+    });
+  }
+
+  if (importBtn && importBtn.dataset.pending === '1') {
+    seenPending = true;
+    pollStatus();
+    window.setInterval(pollStatus, 1500);
+  } else if (importBtn) {
+    window.setInterval(pollStatus, 4000);
+  }
+})();
+</script>
 {% else %}
 {% include "gestao/_ultima_importacao.html" %}
 {% endif %}

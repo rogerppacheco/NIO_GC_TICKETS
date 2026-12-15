@@ -4255,9 +4255,99 @@ class ComissionamentoTests(TestCase):
 
         resp_get = self.client.get("/gestao/comissionamento/?escopo=todos")
         self.assertEqual(resp_get.status_code, 200)
-        self.assertContains(resp_get, "Importação em andamento")
         self.assertContains(resp_get, "ciclo_em_andamento.xlsx")
+        self.assertContains(resp_get, "comiss-import-btn")
         self.assertIsNone(resp_get.context["form"])
+
+    def test_upload_enfileira_task_sem_processar_no_request(self):
+        from unittest.mock import MagicMock, patch
+        from django.contrib.auth import get_user_model
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from gestao.models import LoteImportacao, RelatorioComissionamento
+        from tickets.models import PerfilStaff
+
+        User = get_user_model()
+        user = User.objects.create_superuser("admin_fila", "fila@teste.com", "senha123")
+        PerfilStaff.objects.create(user=user, papel=PerfilStaff.Papel.GESTOR)
+        self.client.force_login(user)
+
+        buf = self._ciclo_xlsx()
+        uploaded = SimpleUploadedFile(
+            "ciclo.xlsx",
+            buf.read(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        mock_async = MagicMock()
+        mock_async.id = "task-fake-1"
+        with patch(
+            "gestao.tasks.importar_comissionamento_task.delay", return_value=mock_async
+        ) as mock_delay:
+            resp = self.client.post(
+                "/gestao/comissionamento/?escopo=todos",
+                {"escopo": "todos", "arquivo": uploaded},
+            )
+        self.assertEqual(resp.status_code, 302)
+        mock_delay.assert_called_once()
+        lote = LoteImportacao.objects.get(tipo=LoteImportacao.Tipo.COMISSIONAMENTO)
+        self.assertFalse(lote.ok)
+        self.assertEqual((lote.resumo or {}).get("status"), "enfileirado")
+        self.assertEqual(lote.gerencia, "")
+        self.assertEqual(RelatorioComissionamento.objects.count(), 0)
+
+    def test_status_json_pending_comissionamento(self):
+        from django.contrib.auth import get_user_model
+        from gestao.models import LoteImportacao
+        from tickets.models import PerfilStaff
+
+        User = get_user_model()
+        user = User.objects.create_superuser("admin_st", "st@teste.com", "senha123")
+        PerfilStaff.objects.create(user=user, papel=PerfilStaff.Papel.GESTOR)
+        self.client.force_login(user)
+        LoteImportacao.objects.create(
+            tipo=LoteImportacao.Tipo.COMISSIONAMENTO,
+            arquivo_nome="ciclo.xlsx",
+            ok=False,
+            gerencia="",
+            resumo={"status": "processando", "progresso": 40, "etapa": "PDVs 10/50"},
+        )
+        resp = self.client.get("/gestao/comissionamento/status/")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["pending"])
+        self.assertEqual(data["progresso"], 40)
+        self.assertIn("PDVs", data["etapa"])
+
+    def test_montar_mensagem_via_dataframe(self):
+        import pandas as pd
+        from gestao.pipelines.comissionamento import montar_mensagem
+
+        pedido = pd.DataFrame(
+            [
+                {
+                    "DOCUMENTO DE COMPRAS": "450001",
+                    "ITEM": "10",
+                    "VALOR": "100,50",
+                    "FORNECEDOR": "HANA1",
+                    "RAZAO SOCIAL": "LUISA SERVICOS DE TELEFONIA MOVEL LTDA",
+                    "CNPJ": "123",
+                    "CANAL": "VAREJO",
+                    "CENTRO": "MG",
+                    "CICLO": "202608",
+                }
+            ]
+        )
+        linha = pd.DataFrame(
+            [{"RAZAO SOCIAL": "LUISA SERVICOS DE TELEFONIA MOVEL LTDA", "SUB_EVENTO": "ATIVACAO", "COMISSAO": "100,50"}]
+        )
+        texto, total_p, total_c = montar_mensagem(
+            pdv_nome="INOVA MG",
+            pedido_df=pedido,
+            linha_df=linha,
+        )
+        self.assertIn("Comissionamento por PDV", texto)
+        self.assertIn("LUISA SERVICOS", texto)
+        self.assertGreater(total_p, 0)
+        self.assertGreater(total_c, 0)
 
     def test_lote_global_aparece_para_outra_gerencia(self):
         from django.contrib.auth import get_user_model
@@ -4332,6 +4422,7 @@ class ComissionamentoTests(TestCase):
         )
 
     def test_importar_pela_tela_cria_lote_global_e_libera_trava(self):
+        """Com CELERY_ALWAYS_EAGER a task roda no POST e finaliza o lote global."""
         from django.contrib.auth import get_user_model
         from django.core.files.uploadedfile import SimpleUploadedFile
         from gestao.models import LoteImportacao

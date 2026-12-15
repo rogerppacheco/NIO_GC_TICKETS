@@ -116,7 +116,7 @@ from .parceiros import (
 )
 from .periodo import periodo_ativo, salvar_periodo
 from .pipelines.churn import processar_churn
-from .pipelines.comissionamento import mapa_pdv_razoes, processar_comissionamento
+from .pipelines.comissionamento import mapa_pdv_razoes
 from .fpd_format import (
     mes_para_yyyymm,
     mes_tratar_yyyymm,
@@ -1961,11 +1961,10 @@ def _render_churn(request, form):
 @login_required
 def importar_comissionamento_view(request: HttpRequest) -> HttpResponse:
     form = UploadBaseForm(request.POST or None, request.FILES or None)
-    enviar = bool(request.POST.get("enviar_whatsapp"))
     if request.method == "POST" and form.is_valid():
         arquivo = form.cleaned_data["arquivo"]
-        lote, pendente = _reservar_lote_comissionamento(request, arquivo.name)
-        if lote is None and pendente is not None:
+        pendente = _lote_comissionamento_pendente()
+        if pendente is not None:
             quem = ""
             if pendente.criado_por_id:
                 quem = (
@@ -1986,52 +1985,32 @@ def importar_comissionamento_view(request: HttpRequest) -> HttpResponse:
                 "Aguarde concluir — o ciclo vale para todas as gerências.",
             )
             return _voltar(request, "gestao_comissionamento")
-        assert lote is not None
         try:
-            resumo = processar_comissionamento(arquivo, arquivo.name, lote)
-            resumo = dict(resumo or {})
-            resumo["status"] = "ok"
-            resumo["progresso"] = 100
-            resumo["etapa"] = "Concluído"
-            lote.ok = True
-            lote.erro = ""
-            lote.resumo = resumo
-            lote.save(update_fields=["ok", "erro", "resumo"])
+            from gestao.tasks import enfileirar_importacao_comissionamento
+
+            lote = enfileirar_importacao_comissionamento(
+                arquivo=arquivo,
+                nome_arquivo=arquivo.name,
+                user=request.user,
+            )
             messages.success(
                 request,
-                f"Comissionamento: {resumo['pdvs']} PDV(s) gerado(s)"
-                f" ({resumo['sem_linhas']} sem linhas / {resumo['pdvs_configurados']} configurados). "
-                "Ciclo disponível para todas as gerências.",
+                f"Comissionamento enfileirado: {lote.arquivo_nome}. "
+                "O processamento roda em segundo plano (Celery) para todas as gerências — "
+                "acompanhe o progresso no botão.",
             )
-            sem_cad = resumo.get("razoes_sem_cadastro") or []
-            if sem_cad:
-                n = int(resumo.get("razoes_sem_cadastro_n") or len(sem_cad))
-                amostra = ", ".join(sem_cad[:8])
-                extra = f" (+{n - 8} outras)" if n > 8 else ""
-                messages.warning(
-                    request,
-                    f"{n} razão(ões) na planilha sem PDV cadastrado/casado: {amostra}{extra}. "
-                    "Confira razão social / nome do parceiro ou aliases.",
-                )
-            if enviar and resumo["pdvs"]:
-                _flash_resumo(
-                    request,
-                    "Envio comissionamento",
-                    enviar_comissionamento_lote(
-                        lote.id, request.user, parceiros=_parceiros(request)
-                    ),
-                )
+            return _voltar(request, "gestao_comissionamento")
+        except RuntimeError as exc:
+            messages.error(request, str(exc))
             return _voltar(request, "gestao_comissionamento")
         except Exception as exc:
-            resumo = dict(lote.resumo or {})
-            resumo["status"] = "erro"
-            resumo["etapa"] = "Falha"
-            lote.ok = False
-            lote.erro = str(exc)
-            lote.resumo = resumo
-            lote.save(update_fields=["ok", "erro", "resumo"])
-            messages.error(request, f"Falha no comissionamento: {exc}")
+            messages.error(request, f"Falha ao enfileirar comissionamento: {exc}")
     return _render_comissionamento(request, form)
+
+
+@login_required
+def comissionamento_import_status(request: HttpRequest) -> HttpResponse:
+    return _import_status_json(LoteImportacao.Tipo.COMISSIONAMENTO)
 
 
 @login_required

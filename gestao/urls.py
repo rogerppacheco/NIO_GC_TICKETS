@@ -20,6 +20,7 @@ urlpatterns = [
     path("fpd/status/", views.fpd_import_status, name="gestao_fpd_status"),
     path("churn/", views.churn_view, name="gestao_churn"),
     path("comissionamento/", views.comissionamento_view, name="gestao_comissionamento"),
+    path("comissionamento/status/", views.comissionamento_import_status, name="gestao_comissionamento_status"),
     path("comissionamento/<int:pk>/download/", views.comissionamento_download_view, name="gestao_comissionamento_download"),
     path("tarefas/", views.tarefas_view, name="gestao_tarefas"),
     path("venda-indevida/", views.venda_indevida_view, name="gestao_venda_indevida"),

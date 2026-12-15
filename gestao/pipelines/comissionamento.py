@@ -125,6 +125,7 @@ def _resolver_coluna_razao(df: pd.DataFrame):
 
 
 def _carregar_aba(xls: pd.ExcelFile, sheet_name: str, candidatos: list[str], max_linhas: int = 20):
+    """Lê a aba uma vez e promove a linha de cabeçalho (evita 2x read_excel)."""
     df_bruto = pd.read_excel(xls, sheet_name=sheet_name, header=None)
     alvos = {_norm_texto(c).replace("_", " ") for c in candidatos}
     linha_header = None
@@ -134,9 +135,14 @@ def _carregar_aba(xls: pd.ExcelFile, sheet_name: str, candidatos: list[str], max
             linha_header = i
             break
     if linha_header is None:
-        return pd.read_excel(xls, sheet_name=sheet_name)
-    df = pd.read_excel(xls, sheet_name=sheet_name, header=linha_header)
+        # Sem cabeçalho reconhecido: usa primeira linha como header.
+        linha_header = 0
+    header = [str(c).strip() if c is not None and not (isinstance(c, float) and pd.isna(c)) else "" for c in df_bruto.iloc[linha_header].tolist()]
+    df = df_bruto.iloc[linha_header + 1 :].copy()
+    df.columns = header
     df = df.loc[:, [str(c).strip() != "" and not str(c).startswith("Unnamed") for c in df.columns]]
+    df.reset_index(drop=True, inplace=True)
+    del df_bruto
     return df
 
 
@@ -379,24 +385,18 @@ def sem_bloco_orientacao_nf(mensagem: str) -> str:
     return _RE_BLOCO_NF.sub("", mensagem or "").strip()
 
 
-def montar_mensagem(
-    caminho_anexo: Path | str,
+def montar_mensagem_dfs(
+    pedido_df: pd.DataFrame,
+    linha_df: pd.DataFrame,
     pdv_nome: str,
     limite_pedidos: int = 15,
     email_copia: str = "",
 ) -> tuple[str, float, float]:
-    path = Path(caminho_anexo)
-    engine = "pyxlsb" if path.suffix.lower() == ".xlsb" else None
-    try:
-        pedido_df = pd.read_excel(path, sheet_name="PEDIDO", engine=engine)
-        linha_df = pd.read_excel(path, sheet_name="LINHA_A_LINHA", engine=engine)
-    except Exception as exc:
-        return (
-            f"📁 *Comissionamento por PDV*\nPDV: *{pdv_nome}*\n\n"
-            f"Não foi possível montar resumo detalhado: {exc}",
-            0.0,
-            0.0,
-        )
+    """Monta mensagem WhatsApp a partir dos DataFrames (sem reler XLSX)."""
+    if pedido_df is None:
+        pedido_df = pd.DataFrame()
+    if linha_df is None:
+        linha_df = pd.DataFrame()
 
     c_pedido = _find_col(pedido_df, ["DOCUMENTO DE COMPRAS", "DOCUMENTO"])
     c_item = _find_col(pedido_df, ["ITEM"])
@@ -413,7 +413,7 @@ def montar_mensagem(
     msg = [f"📁 *Comissionamento por PDV*", f"PDV: *{pdv_nome}*"]
     total_valor_pedido = 0.0
 
-    if c_pedido and c_item and c_valor:
+    if c_pedido and c_item and c_valor and not pedido_df.empty:
         limite = min(len(pedido_df), max(1, int(limite_pedidos)))
         for i in range(limite):
             row = pedido_df.iloc[i]
@@ -452,6 +452,7 @@ def montar_mensagem(
         diferenca = total_valor_pedido - total_comissao
         status = "OK" if abs(diferenca) < 0.01 else f"Diferença de {_fmt_moeda(diferenca)}"
         msg.append(f"Conferência total: {status}")
+        del linha_tmp, resumo
     else:
         msg.append("\nNão foi possível montar resumo de SUB_EVENTO/COMISSAO (colunas ausentes).")
 
@@ -475,6 +476,44 @@ def montar_mensagem(
     return "\n".join(msg), total_valor_pedido, total_comissao
 
 
+def montar_mensagem(
+    caminho_anexo: Path | str | None = None,
+    pdv_nome: str = "",
+    limite_pedidos: int = 15,
+    email_copia: str = "",
+    *,
+    pedido_df: pd.DataFrame | None = None,
+    linha_df: pd.DataFrame | None = None,
+) -> tuple[str, float, float]:
+    """Compat: lê arquivo se DataFrames não forem passados."""
+    if pedido_df is not None and linha_df is not None:
+        return montar_mensagem_dfs(
+            pedido_df, linha_df, pdv_nome, limite_pedidos, email_copia
+        )
+    if caminho_anexo is None:
+        return (
+            f"📁 *Comissionamento por PDV*\nPDV: *{pdv_nome}*\n\n"
+            "Não foi possível montar resumo detalhado: sem arquivo/DataFrame.",
+            0.0,
+            0.0,
+        )
+    path = Path(caminho_anexo)
+    engine = "pyxlsb" if path.suffix.lower() == ".xlsb" else None
+    try:
+        pedido_lido = pd.read_excel(path, sheet_name="PEDIDO", engine=engine)
+        linha_lida = pd.read_excel(path, sheet_name="LINHA_A_LINHA", engine=engine)
+    except Exception as exc:
+        return (
+            f"📁 *Comissionamento por PDV*\nPDV: *{pdv_nome}*\n\n"
+            f"Não foi possível montar resumo detalhado: {exc}",
+            0.0,
+            0.0,
+        )
+    return montar_mensagem_dfs(
+        pedido_lido, linha_lida, pdv_nome, limite_pedidos, email_copia
+    )
+
+
 def _salvar_bytes_temporario(arquivo, nome: str) -> Path:
     conteudo = arquivo.read() if hasattr(arquivo, "read") else Path(arquivo).read_bytes()
     if hasattr(arquivo, "seek"):
@@ -486,8 +525,21 @@ def _salvar_bytes_temporario(arquivo, nome: str) -> Path:
     return Path(tmp.name)
 
 
+def _atualizar_progresso_lote(lote: LoteImportacao, *, progresso: int, etapa: str, **extra):
+    resumo = dict(lote.resumo or {})
+    resumo["status"] = "processando"
+    resumo["progresso"] = max(0, min(99, int(progresso)))
+    resumo["etapa"] = (etapa or "")[:160]
+    resumo.update(extra)
+    lote.resumo = resumo
+    lote.ok = False
+    lote.save(update_fields=["resumo", "ok"])
+
+
 def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
     """Separa ciclo (PEDIDO + LINHA_A_LINHA) por PDV conforme razões dos destinatários."""
+    import gc
+
     mapa = mapa_pdv_razoes()
     if not mapa:
         raise ValueError(
@@ -498,6 +550,7 @@ def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
     caminho = _salvar_bytes_temporario(arquivo, nome)
     xls = None
     try:
+        _atualizar_progresso_lote(lote, progresso=5, etapa="Lendo planilha…")
         engine = "pyxlsb" if caminho.suffix.lower() == ".xlsb" else None
         try:
             xls = pd.ExcelFile(caminho, engine=engine)
@@ -522,6 +575,10 @@ def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
         # Fecha handle do arquivo antes de gerar saídas / limpeza (Windows)
         xls.close()
         xls = None
+        try:
+            caminho.unlink(missing_ok=True)
+        except PermissionError:
+            pass
 
         base_nome = Path(nome).stem
         gerados = 0
@@ -542,41 +599,36 @@ def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
                     return pid
             return resolver_parceiro_id(str(bruto), indice)
 
-        df_pedido = df_pedido.copy()
-        df_linha = df_linha.copy()
+        _atualizar_progresso_lote(lote, progresso=12, etapa="Classificando razões…")
         df_pedido["_pid_comiss"] = df_pedido[col_razao_pedido].map(_pid_para_razao)
         df_linha["_pid_comiss"] = df_linha[col_razao_linha].map(_pid_para_razao)
 
-        for parceiro_id, info in mapa.items():
+        itens = list(mapa.items())
+        total_cfg = len(itens)
+        for idx, (parceiro_id, info) in enumerate(itens, start=1):
             pdv_nome = info["pdv_nome"]
-            pedido_pdv = df_pedido[df_pedido["_pid_comiss"] == parceiro_id].drop(
-                columns=["_pid_comiss"]
-            )
-            linha_pdv = df_linha[df_linha["_pid_comiss"] == parceiro_id].drop(
-                columns=["_pid_comiss"]
-            )
+            mask_p = df_pedido["_pid_comiss"] == parceiro_id
+            mask_l = df_linha["_pid_comiss"] == parceiro_id
+            pedido_pdv = df_pedido.loc[mask_p].drop(columns=["_pid_comiss"])
+            linha_pdv = df_linha.loc[mask_l].drop(columns=["_pid_comiss"])
             if pedido_pdv.empty and linha_pdv.empty:
                 sem_linhas += 1
                 continue
 
             for serie in (pedido_pdv[col_razao_pedido], linha_pdv[col_razao_linha]):
-                for bruto in serie.dropna().astype(str).tolist():
+                for bruto in serie.dropna().astype(str).unique().tolist():
                     n = normalizar_razao(bruto)
                     if n:
                         razoes_casadas.add(n)
 
+            mensagem, total_pedido, total_comissao = montar_mensagem(
+                pdv_nome=pdv_nome,
+                email_copia=info.get("email_especialista", ""),
+                pedido_df=pedido_pdv,
+                linha_df=linha_pdv,
+            )
             conteudo_xlsx = gerar_planilha_comissionamento_formatada(pedido_pdv, linha_pdv)
             nome_saida = f"{base_nome}_{_sanitizar_nome(pdv_nome)}.xlsx"
-
-            with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp_out:
-                tmp_out.write(conteudo_xlsx)
-                caminho_out = Path(tmp_out.name)
-            try:
-                mensagem, total_pedido, total_comissao = montar_mensagem(
-                    caminho_out, pdv_nome, email_copia=info.get("email_especialista", "")
-                )
-            finally:
-                caminho_out.unlink(missing_ok=True)
 
             rel = RelatorioComissionamento(
                 lote=lote,
@@ -592,15 +644,30 @@ def processar_comissionamento(arquivo, nome: str, lote: LoteImportacao) -> dict:
             rel.arquivo.save(nome_saida, ContentFile(conteudo_xlsx), save=True)
             gerados += 1
 
+            del pedido_pdv, linha_pdv, conteudo_xlsx, mensagem, rel
+            if idx % 5 == 0 or idx == total_cfg:
+                pct = 12 + int(80 * idx / max(1, total_cfg))
+                _atualizar_progresso_lote(
+                    lote,
+                    progresso=pct,
+                    etapa=f"PDVs {gerados}/{total_cfg}",
+                    pdvs=gerados,
+                )
+                gc.collect()
+
         razoes_arquivo: set[str] = set()
-        for bruto in (
-            list(df_pedido[col_razao_pedido].dropna().astype(str))
-            + list(df_linha[col_razao_linha].dropna().astype(str))
-        ):
+        for bruto in df_pedido[col_razao_pedido].dropna().astype(str).unique():
+            n = normalizar_razao(bruto)
+            if n:
+                razoes_arquivo.add(n)
+        for bruto in df_linha[col_razao_linha].dropna().astype(str).unique():
             n = normalizar_razao(bruto)
             if n:
                 razoes_arquivo.add(n)
         sem_cadastro = sorted(razoes_arquivo - razoes_casadas)
+
+        del df_pedido, df_linha
+        gc.collect()
 
         return {
             "pdvs": gerados,
