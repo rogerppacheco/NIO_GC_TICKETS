@@ -822,6 +822,15 @@ class ConfigRespostaTipo(models.Model):
         blank=True,
         help_text="Lista de campos: name, label, widget, required, ativo, help, placeholder.",
     )
+    sincroniza_osab = models.BooleanField(
+        "Resolver/fechar automaticamente pela OSAB",
+        default=True,
+        help_text=(
+            "Ligado: ao importar/sincronizar a OSAB, tickets deste tipo viram Resolvido "
+            "(pedido Concluído) ou Fechado (pedido Cancelado). Desligue para demandas "
+            "pós-instalação (reparo, mobilidade…), que não se resolvem só porque o pedido foi concluído."
+        ),
+    )
     atualizado_em = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -834,6 +843,26 @@ class ConfigRespostaTipo(models.Model):
 
     def campos_ativos(self) -> list[dict]:
         return [c for c in (self.campos or []) if c.get("ativo", True)]
+
+
+# Tipos que NÃO acompanham a situação do pedido na OSAB (valor inicial; o admin ajusta
+# em Campos de resposta → tipo → "Resolver/fechar automaticamente pela OSAB").
+TIPOS_SEM_SYNC_OSAB_PADRAO = frozenset(
+    {TipoDemanda.REPARO.value, TipoDemanda.MOBILIDADE_5G_CHIP.value}
+)
+
+
+def tipos_sem_sync_osab() -> set[str]:
+    """Tipos cujos tickets a OSAB não resolve/fecha sozinha.
+
+    Usa a config do banco; tipo sem config ainda cai no padrão acima.
+    """
+    cfgs = dict(ConfigRespostaTipo.objects.values_list("tipo", "sincroniza_osab"))
+    return {
+        tipo
+        for tipo in TipoDemanda.values
+        if (not cfgs[tipo] if tipo in cfgs else tipo in TIPOS_SEM_SYNC_OSAB_PADRAO)
+    }
 
 
 class PerfilStaff(models.Model):

@@ -659,14 +659,21 @@ def _atualizar_status_tickets_por_pedidos(
 
     if not pedidos_alvo:
         return 0
+    usar_config_tipos = Ticket_model is None
     if Ticket_model is None:
         Ticket_model = Ticket
 
-    candidatos = (
-        Ticket_model.objects.exclude(pedido="")
-        .exclude(status=novo_status)
-        .values_list("id", "pedido", "resolvido_em")
-    )
+    candidatos = Ticket_model.objects.exclude(pedido="").exclude(status=novo_status)
+    if usar_config_tipos:
+        # Tipos pós-instalação (reparo, mobilidade…) não seguem a situação do pedido.
+        # Só com o model real: migrações antigas passam modelos históricos e a
+        # tabela de config pode ainda não ter a coluna.
+        from .models import tipos_sem_sync_osab
+
+        sem_sync = tipos_sem_sync_osab()
+        if sem_sync:
+            candidatos = candidatos.exclude(tipo__in=sem_sync)
+    candidatos = candidatos.values_list("id", "pedido", "resolvido_em")
     ids_sem_resolvido_em: list[int] = []
     ids_com_resolvido_em: list[int] = []
     for ticket_id, pedido, resolvido_em in candidatos:

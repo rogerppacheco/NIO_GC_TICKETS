@@ -2335,6 +2335,7 @@ def config_resposta_lista(request: HttpRequest) -> HttpResponse:
                 "label": label,
                 "ativos": ativos,
                 "total": total,
+                "sincroniza_osab": cfg.sincroniza_osab if cfg else True,
             }
         )
     return render(
@@ -2353,10 +2354,15 @@ def config_resposta_editar(request: HttpRequest, tipo: str) -> HttpResponse:
         return redirect("config_resposta_lista")
 
     garantir_config_resposta_padrao()
+    from .models import TIPOS_SEM_SYNC_OSAB_PADRAO
+
     padrao = CAMPOS_RESPOSTA_POR_TIPO.get(tipo) or CAMPOS_RESPOSTA_POR_TIPO[TipoDemanda.OUTROS]
     cfg, _ = ConfigRespostaTipo.objects.get_or_create(
         tipo=tipo,
-        defaults={"campos": [{**c, "ativo": True} for c in padrao]},
+        defaults={
+            "campos": [{**c, "ativo": True} for c in padrao],
+            "sincroniza_osab": tipo not in TIPOS_SEM_SYNC_OSAB_PADRAO,
+        },
     )
 
     catalogo = catalogo_campos_resposta()
@@ -2418,6 +2424,7 @@ def config_resposta_editar(request: HttpRequest, tipo: str) -> HttpResponse:
             )
 
         cfg.campos = novos
+        cfg.sincroniza_osab = request.POST.get("sincroniza_osab") == "on"
         cfg.save()
         messages.success(
             request, f"Campos de resposta de “{cfg.get_tipo_display()}” salvos."

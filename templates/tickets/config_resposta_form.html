@@ -12,6 +12,19 @@
 <form method="post" class="stack">
   {% csrf_token %}
   <div class="panel">
+    <div class="panel-h"><h2>Sincronização com a OSAB</h2></div>
+    <div class="panel-b">
+      <label class="ativo-check" style="font-size:0.95rem">
+        <input type="checkbox" name="sincroniza_osab" {% if cfg.sincroniza_osab %}checked{% endif %}>
+        Resolver/fechar tickets deste tipo automaticamente pela OSAB
+      </label>
+      <div class="help" style="margin-top:0.4rem">
+        Ligado: ao importar ou sincronizar a OSAB, o ticket vira <strong>Resolvido</strong> (pedido Concluído) ou <strong>Fechado</strong> (pedido Cancelado).
+        Desligue para demandas que continuam mesmo com o pedido concluído (ex.: reparo, mobilidade) — o status só muda por tratamento manual.
+      </div>
+    </div>
+  </div>
+  <div class="panel">
     <div class="panel-h"><h2>Campos disponíveis</h2></div>
     <div class="panel-b">
       {% for c in linhas %}

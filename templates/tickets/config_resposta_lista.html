@@ -13,6 +13,7 @@
       <tr>
         <th>Tipo de demanda</th>
         <th>Campos ativos</th>
+        <th>Resolve pela OSAB</th>
         <th></th>
       </tr>
     </thead>
@@ -21,6 +22,7 @@
       <tr>
         <td>{{ item.label }}</td>
         <td>{{ item.ativos }} / {{ item.total }}</td>
+        <td>{% if item.sincroniza_osab %}Sim{% else %}<strong>Não</strong>{% endif %}</td>
         <td><a class="btn btn-secondary" href="{% url 'config_resposta_editar' item.tipo %}">Configurar</a></td>
       </tr>
       {% endfor %}

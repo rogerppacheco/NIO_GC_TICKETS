@@ -1186,7 +1186,7 @@ def catalogo_campos_resposta() -> list[dict]:
 
 def garantir_config_resposta_padrao() -> int:
     """Cria configs default para tipos que ainda não existem. Retorna qtd criada."""
-    from .models import ConfigRespostaTipo
+    from .models import TIPOS_SEM_SYNC_OSAB_PADRAO, ConfigRespostaTipo
 
     criados = 0
     for tipo, campos in CAMPOS_RESPOSTA_POR_TIPO.items():
@@ -1195,7 +1195,8 @@ def garantir_config_resposta_padrao() -> int:
             defaults={
                 "campos": [
                     {**c, "ativo": True} for c in campos
-                ]
+                ],
+                "sincroniza_osab": tipo not in TIPOS_SEM_SYNC_OSAB_PADRAO,
             },
         )
         if created:

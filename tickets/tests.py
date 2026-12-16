@@ -1976,7 +1976,7 @@ class FilaOsabTests(TestCase):
 
         t_encaminhado = Ticket.objects.create(
             parceiro=self.pdv,
-            tipo=TipoDemanda.REPARO,
+            tipo=TipoDemanda.AGENDAR_REAGENDAR,
             pedido="10721324.0",
             status=StatusTicket.ENCAMINHADO,
         )
@@ -2041,7 +2041,7 @@ class FilaOsabTests(TestCase):
 
         t_cancelado = Ticket.objects.create(
             parceiro=self.pdv,
-            tipo=TipoDemanda.REPARO,
+            tipo=TipoDemanda.AGENDAR_REAGENDAR,
             pedido="40000001.0",
             status=StatusTicket.CANCELADO,
         )
