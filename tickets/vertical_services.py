@@ -13,7 +13,7 @@ from typing import Any
 from django.db.models import Q, QuerySet, Sum
 from django.http import HttpRequest
 
-from tickets.acesso import eh_gerencia, eh_gestor, parceiro_de, parceiros_visiveis
+from tickets.acesso import eh_gerencia, eh_gestor, parceiro_de, parceiros_visiveis, q_carteira
 from tickets.models import BlocoVertical, SolicitacaoVertical
 
 logger = logging.getLogger(__name__)
@@ -48,9 +48,9 @@ def qs_solicitacoes(user) -> QuerySet[SolicitacaoVertical]:
     # Especialista: o que ele criou + pedidos dos PDVs da carteira dele.
     return qs.filter(
         Q(criado_por=user)
-        | Q(parceiro__especialista=user)
-        | Q(contato__parceiro__especialista=user)
-        | Q(criado_por__parceiro_conta__especialista=user)
+        | q_carteira(user, "parceiro__especialista")
+        | q_carteira(user, "contato__parceiro__especialista")
+        | q_carteira(user, "criado_por__parceiro_conta__especialista")
     ).distinct()
 
 

@@ -8,6 +8,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Q
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.utils import timezone
 
 from .models import Parceiro, PerfilStaff, Ticket
 
@@ -71,6 +72,39 @@ def qs_equipe():
 
 def qs_especialistas():
     return qs_equipe().filter(perfil_staff__papel=PerfilStaff.Papel.ESPECIALISTA)
+
+
+def especialistas_cobertos_por(user):
+    """IDs (subquery) dos especialistas ausentes que `user` está cobrindo hoje."""
+    if not getattr(user, "is_authenticated", False):
+        return PerfilStaff.objects.none().values("user_id")
+    hoje = timezone.localdate()
+    return (
+        PerfilStaff.objects.filter(ausente=True, cobertura=user)
+        .filter(Q(ausente_ate__isnull=True) | Q(ausente_ate__gte=hoje))
+        .values("user_id")
+    )
+
+
+def q_carteira(user, campo: str = "especialista") -> Q:
+    """Carteira do usuário: os próprios PDVs + os de quem ele está cobrindo.
+
+    `campo` é o caminho até o usuário especialista (ex.: "parceiro__especialista").
+    """
+    return Q(**{campo: user}) | Q(**{f"{campo}__in": especialistas_cobertos_por(user)})
+
+
+def coberturas_ativas(user):
+    """Perfis de quem `user` cobre hoje (para avisos na tela)."""
+    if not getattr(user, "is_authenticated", False):
+        return PerfilStaff.objects.none()
+    hoje = timezone.localdate()
+    return (
+        PerfilStaff.objects.filter(ausente=True, cobertura=user)
+        .filter(Q(ausente_ate__isnull=True) | Q(ausente_ate__gte=hoje))
+        .select_related("user")
+        .order_by("user__first_name", "user__username")
+    )
 
 
 def ids_parceiros_da_gerencia(gerencia: str):
@@ -148,9 +182,9 @@ def parceiros_da_fila(user, especialista=None, escopo: str = "meus", gerencia: s
             return qs.filter(pk__in=ids_parceiros_da_gerencia(nome).values("id")).order_by(
                 "nome"
             )
-        return qs.filter(especialista=user).order_by("nome")
+        return qs.filter(q_carteira(user)).order_by("nome")
     alvo = especialista_alvo_fila(user, especialista, gerencia)
-    return Parceiro.objects.filter(especialista=alvo, ativo=True).order_by("nome")
+    return Parceiro.objects.filter(q_carteira(alvo), ativo=True).order_by("nome")
 
 
 def tickets_da_fila(user, especialista=None, escopo: str = "meus", gerencia: str = ""):
@@ -171,10 +205,10 @@ def tickets_da_fila(user, especialista=None, escopo: str = "meus", gerencia: str
             return qs
         nome = (gerencia or "").strip() or gerencia_de(user)
         if not nome:
-            return qs.filter(parceiro__especialista=user)
+            return qs.filter(q_carteira(user, "parceiro__especialista"))
         return qs.filter(parceiro__in=ids_parceiros_da_gerencia(nome))
     alvo = especialista_alvo_fila(user, especialista, gerencia)
-    return qs.filter(parceiro__especialista=alvo)
+    return qs.filter(q_carteira(alvo, "parceiro__especialista"))
 
 
 def tickets_visiveis(user):
@@ -196,7 +230,7 @@ def tickets_visiveis(user):
     pdv = parceiro_de(user)
     if pdv:
         return qs.filter(parceiro=pdv)
-    return qs.filter(parceiro__especialista=user)
+    return qs.filter(q_carteira(user, "parceiro__especialista"))
 
 
 def parceiros_visiveis(user):
@@ -211,7 +245,7 @@ def parceiros_visiveis(user):
     pdv = parceiro_de(user)
     if pdv:
         return qs.filter(pk=pdv.pk)
-    return qs.filter(especialista=user)
+    return qs.filter(q_carteira(user))
 
 
 def escopo_gestao(request) -> str:

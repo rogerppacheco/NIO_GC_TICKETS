@@ -7,6 +7,15 @@
   {% csrf_token %}
   <input type="hidden" name="next" value="{{ request.get_full_path }}">
 </form>
+{% if coberturas %}
+<div class="panel" style="margin-bottom:0.75rem">
+  <div class="panel-b" style="padding:0.65rem 0.9rem">
+    {% if cobrindo_proprio %}Você{% else %}Esta fila{% endif %} está cobrindo
+    {% for p in coberturas %}{% if not forloop.first %}{% if forloop.last %} e {% else %}, {% endif %}{% endif %}<strong>{{ p.user.get_full_name|default:p.user.username }}</strong>{% if p.ausencia_motivo %} ({{ p.get_ausencia_motivo_display|lower }}){% endif %}{% if p.ausente_ate %} até {{ p.ausente_ate|date:"d/m" }}{% endif %}{% endfor %}.
+    Os tickets dos PDVs {% if coberturas|length == 1 %}dele{% else %}deles{% endif %} aparecem aqui.
+  </div>
+</div>
+{% endif %}
 <form method="get" id="fila-filtros"
       hx-get="{% url 'fila' %}"
       hx-target="#fila-board"

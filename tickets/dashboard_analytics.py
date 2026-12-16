@@ -12,6 +12,7 @@ from .acesso import (
     eh_admin,
     eh_gerencia,
     parceiros_visiveis,
+    q_carteira,
     qs_equipe,
     tickets_visiveis,
 )
@@ -94,7 +95,7 @@ def _qs_base(user, *, escopo: str = "meus") -> QuerySet:
     )
     # Meus Tickets = carteira do especialista logado (dentro do que ele já enxerga).
     if escopo == "meus":
-        qs = qs.filter(parceiro__especialista=user)
+        qs = qs.filter(q_carteira(user, "parceiro__especialista"))
     return qs
 
 

@@ -62,6 +62,14 @@
             {% else %}
               <span class="pill cancelado">Inativo</span>
             {% endif %}
+            {% if u.perfil_staff.ausente %}
+              <span class="pill" title="Tickets também na fila de {{ u.perfil_staff.cobertura.get_full_name|default:u.perfil_staff.cobertura.username }}">
+                Ausente{% if u.perfil_staff.ausencia_motivo %} · {{ u.perfil_staff.get_ausencia_motivo_display }}{% endif %}
+              </span>
+              <div class="help">
+                Cobertura: {{ u.perfil_staff.cobertura.get_full_name|default:u.perfil_staff.cobertura.username|default:"—" }}{% if u.perfil_staff.ausente_ate %} · até {{ u.perfil_staff.ausente_ate|date:"d/m/Y" }}{% endif %}
+              </div>
+            {% endif %}
           </td>
           <td>
             <div class="parceiro-acoes">
@@ -107,6 +115,9 @@
         {% else %}
           <span class="pill cancelado">Inativo</span>
         {% endif %}
+        {% if u.perfil_staff.ausente %}
+          <span class="pill">Ausente{% if u.perfil_staff.ausencia_motivo %} · {{ u.perfil_staff.get_ausencia_motivo_display }}{% endif %}</span>
+        {% endif %}
       </div>
     </header>
     <dl class="spec-dl">
@@ -115,6 +126,9 @@
       <div class="full"><dt>E-mail</dt><dd>{{ u.email|default:"—" }}</dd></div>
       <div class="full"><dt>WhatsApp</dt><dd>{{ u.perfil_staff.whatsapp|default:"—" }}</dd></div>
       <div class="full"><dt>Gerência</dt><dd>{{ u.perfil_staff.gerencia|default:"—" }}</dd></div>
+      {% if u.perfil_staff.ausente %}
+      <div class="full"><dt>Cobertura</dt><dd>{{ u.perfil_staff.cobertura.get_full_name|default:u.perfil_staff.cobertura.username|default:"—" }}{% if u.perfil_staff.ausente_ate %} · até {{ u.perfil_staff.ausente_ate|date:"d/m/Y" }}{% endif %}</dd></div>
+      {% endif %}
     </dl>
     <footer class="parceiro-acoes">
       {% if u.pk == user.pk %}

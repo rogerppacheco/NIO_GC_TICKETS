@@ -913,12 +913,58 @@ class PerfilStaff(models.Model):
         help_text="Nome ou descrição do contato (opcional).",
     )
 
+    class MotivoAusencia(models.TextChoices):
+        FERIAS = "ferias", "Férias"
+        DAY_OFF = "day_off", "Day off"
+        LICENCA = "licenca", "Licença / atestado"
+        OUTRO = "outro", "Outro"
+
+    ausente = models.BooleanField(
+        "Ausente",
+        default=False,
+        db_index=True,
+        help_text=(
+            "Continua sendo o especialista dos PDVs, mas os tickets também passam a cair "
+            "na fila de quem vai cobrir."
+        ),
+    )
+    ausencia_motivo = models.CharField(
+        "Motivo da ausência",
+        max_length=20,
+        choices=MotivoAusencia.choices,
+        blank=True,
+    )
+    ausente_ate = models.DateField(
+        "Ausente até",
+        null=True,
+        blank=True,
+        help_text="Último dia da ausência. Depois dessa data a cobertura encerra sozinha.",
+    )
+    cobertura = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="perfis_cobertos",
+        verbose_name="Quem cobre",
+        help_text="Especialista que verá os tickets dos PDVs deste especialista na própria fila.",
+    )
+
     class Meta:
         verbose_name = "Perfil interno"
         verbose_name_plural = "Perfis internos"
 
     def __str__(self) -> str:
         return f"{self.user} · {self.get_papel_display()}"
+
+    def ausencia_vigente(self, hoje=None) -> bool:
+        """Ausente, com cobertor definido e dentro do período informado (se houver)."""
+        if not self.ausente or not self.cobertura_id:
+            return False
+        if self.ausente_ate is None:
+            return True
+        hoje = hoje or timezone.localdate()
+        return self.ausente_ate >= hoje
 
     def obter_destino_mascara(self) -> dict:
         """Retorna dicionário com os dados do destino configurado para envio de máscaras."""

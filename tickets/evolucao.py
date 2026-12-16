@@ -11,7 +11,7 @@ from django.db.models import Count
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
-from .acesso import gerencia_de, ids_parceiros_da_gerencia, tem_acesso_interno
+from .acesso import gerencia_de, ids_parceiros_da_gerencia, q_carteira, tem_acesso_interno
 from .models import StatusTicket, Ticket, TipoDemanda
 
 
@@ -23,7 +23,7 @@ def _qs_sem_duplicados():
 
 
 def _qs_especialista(user):
-    return _qs_sem_duplicados().filter(parceiro__especialista=user)
+    return _qs_sem_duplicados().filter(q_carteira(user, "parceiro__especialista"))
 
 
 def _qs_gerencia(user):

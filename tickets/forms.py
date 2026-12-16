@@ -5,6 +5,7 @@ from decimal import Decimal
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import AuthenticationForm
+from django.utils import timezone
 
 from gestao.models import Destinatario
 from .demanda_campos import LABELS_SIMPLES, LABELS_POR_TIPO, campos_resposta, montar_texto_retorno, schema_tipo
@@ -191,6 +192,34 @@ class EspecialistaForm(forms.Form):
         ),
         widget=forms.TextInput(attrs={"placeholder": "Ex.: MG INTERIOR"}),
     )
+    ausente = forms.BooleanField(
+        label="Ausente (férias, day off…)",
+        required=False,
+        help_text=(
+            "Continua sendo o especialista dos PDVs, mas os tickets também passam a cair "
+            "na fila de quem for escolhido para cobrir."
+        ),
+        widget=forms.CheckboxInput(attrs={"id": "id_ausente"}),
+    )
+    ausencia_motivo = forms.ChoiceField(
+        label="Motivo",
+        choices=[("", "Selecione…"), *PerfilStaff.MotivoAusencia.choices],
+        required=False,
+        widget=forms.Select(attrs={"class": "fila-pick", "id": "id_ausencia_motivo"}),
+    )
+    ausente_ate = forms.DateField(
+        label="Ausente até (opcional)",
+        required=False,
+        help_text="Último dia da ausência. Depois dessa data a cobertura encerra sozinha.",
+        widget=forms.DateInput(attrs={"type": "date", "id": "id_ausente_ate"}, format="%Y-%m-%d"),
+    )
+    cobertura = forms.ModelChoiceField(
+        label="Quem vai cobrir",
+        queryset=get_user_model().objects.none(),
+        required=False,
+        empty_label="Selecione quem vai cobrir…",
+        widget=forms.Select(attrs={"class": "fila-pick", "id": "id_cobertura"}),
+    )
     tipo_destino_mascara = forms.ChoiceField(
         label="Para onde vai a máscara",
         choices=PerfilStaff.TipoDestinoMascara.choices,
@@ -248,8 +277,22 @@ class EspecialistaForm(forms.Form):
                 "mascara_grupo_custom": getattr(perfil, "mascara_grupo_custom", "") or "",
                 "mascara_numero": getattr(perfil, "mascara_numero", "") or "",
                 "mascara_numero_nome": getattr(perfil, "mascara_numero_nome", "") or "",
+                "ausente": bool(getattr(perfil, "ausente", False)),
+                "ausencia_motivo": getattr(perfil, "ausencia_motivo", "") or "",
+                "ausente_ate": getattr(perfil, "ausente_ate", None),
+                "cobertura": getattr(perfil, "cobertura_id", None),
             }
         super().__init__(*args, **kwargs)
+        User = get_user_model()
+        candidatos = User.objects.filter(is_active=True, perfil_staff__isnull=False).select_related(
+            "perfil_staff"
+        )
+        if instance is not None:
+            candidatos = candidatos.exclude(pk=instance.pk)
+        self.fields["cobertura"].queryset = candidatos.order_by("first_name", "username")
+        self.fields["cobertura"].label_from_instance = lambda u: (
+            f"{(u.get_full_name() or u.username).strip()} · {u.perfil_staff.get_papel_display()}"
+        )
         self.fields["mascara_grupo"].queryset = Destinatario.objects.filter(
             tipo=Destinatario.TipoDestino.GRUPO, ativo=True, owner__isnull=True
         ).select_related("parceiro").order_by("nome")
@@ -284,6 +327,12 @@ class EspecialistaForm(forms.Form):
         cleaned["papel"] = papel
         if papel == PerfilStaff.Papel.GERENCIA and not (cleaned.get("gerencia") or "").strip():
             self.add_error("gerencia", "Informe a gerência deste perfil.")
+        if cleaned.get("ausente"):
+            if not cleaned.get("cobertura"):
+                self.add_error("cobertura", "Escolha quem vai cobrir enquanto este especialista estiver ausente.")
+            ate = cleaned.get("ausente_ate")
+            if ate and ate < timezone.localdate():
+                self.add_error("ausente_ate", "A data final da ausência já passou.")
         if not self.instance:
             return cleaned
 
@@ -337,9 +386,14 @@ class EspecialistaForm(forms.Form):
                 is_staff=True,
                 is_active=True,
             )
+        ausente = bool(dados.get("ausente")) and papel == PerfilStaff.Papel.ESPECIALISTA
         perfil, _ = PerfilStaff.objects.update_or_create(
             user=user,
             defaults={
+                "ausente": ausente,
+                "ausencia_motivo": (dados.get("ausencia_motivo") or "") if ausente else "",
+                "ausente_ate": dados.get("ausente_ate") if ausente else None,
+                "cobertura": dados.get("cobertura") if ausente else None,
                 "papel": papel,
                 "fte": dados.get("fte") or Decimal("1.00"),
                 "whatsapp": (dados.get("whatsapp") or "").strip(),

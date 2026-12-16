@@ -27,12 +27,14 @@ import json
 from .acesso import (
     FILA_TODOS_PARCEIROS,
     GERENCIA_TODAS,
+    coberturas_ativas,
     destino_pos_login,
     eh_admin,
     eh_gerencia,
     eh_gestor,
     escopo_gestao,
     escopo_parceiros,
+    especialista_alvo_fila,
     especialistas_seletor_fila,
     gerencia_de,
     especialista_ou_gestor_required,
@@ -570,7 +572,17 @@ def fila(request: HttpRequest) -> HttpResponse:
     page_obj = paginator.get_page(request.GET.get("page") or 1)
     tickets = list(page_obj.object_list)
     _anexar_osab_fila(tickets)
+    # Cobertura de colegas ausentes: aviso no topo e selo nos tickets cobertos.
+    alvo_fila = especialista_alvo_fila(request.user, spec_sel, gerencia_raw)
+    coberturas = list(coberturas_ativas(alvo_fila)) if tem_acesso_interno(request.user) else []
+    for t in tickets:
+        spec_id = t.parceiro.especialista_id if t.parceiro_id else None
+        t.cobertura_de = next(
+            (p.user for p in coberturas if p.user_id == spec_id), None
+        )
     ctx = {
+        "coberturas": coberturas,
+        "cobrindo_proprio": alvo_fila.pk == request.user.pk,
         "form": form,
         "tickets": tickets,
         "page_obj": page_obj,
@@ -1884,7 +1896,7 @@ def especialistas_lista(request: HttpRequest) -> HttpResponse:
     User = get_user_model()
     especialistas = (
         User.objects.filter(perfil_staff__isnull=False)
-        .select_related("perfil_staff")
+        .select_related("perfil_staff", "perfil_staff__cobertura")
         .annotate(qtd_parceiros=Count("parceiros_especialista"))
         .order_by("perfil_staff__papel", "first_name", "username")
     )

@@ -69,6 +69,39 @@
 
         <div class="full" style="margin-top: 0.8rem; padding-top: 1rem; border-top: 1px solid var(--line);">
           <h3 style="font-size: 1.05rem; margin: 0 0 0.25rem; color: var(--ink); display: flex; align-items: center; gap: 0.4rem;">
+            🏖️ Ausência e cobertura
+          </h3>
+          <p class="help" style="margin: 0 0 0.8rem;">Marque quando o especialista estiver fora (férias, day off…). Ele continua sendo o especialista dos PDVs; os tickets passam a aparecer também na fila de quem for escolhido para cobrir.</p>
+        </div>
+
+        <div class="full {% if form.ausente.errors %}has-error{% endif %}">
+          <label for="{{ form.ausente.id_for_label }}">{{ form.ausente }} {{ form.ausente.label }}</label>
+          {% if form.ausente.errors %}<div class="help" style="color:var(--danger)">{{ form.ausente.errors|striptags }}</div>{% endif %}
+        </div>
+
+        <div class="full" id="bloco-ausencia" style="display:none">
+          <div style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:0.75rem;">
+            <div class="{% if form.cobertura.errors %}has-error{% endif %}" style="grid-column: 1 / -1;">
+              <label for="{{ form.cobertura.id_for_label }}">{{ form.cobertura.label }}</label>
+              {{ form.cobertura }}
+              {% if form.cobertura.errors %}<div class="help" style="color:var(--danger)">{{ form.cobertura.errors|striptags }}</div>{% endif %}
+            </div>
+            <div>
+              <label for="{{ form.ausencia_motivo.id_for_label }}">{{ form.ausencia_motivo.label }}</label>
+              {{ form.ausencia_motivo }}
+              {% if form.ausencia_motivo.errors %}<div class="help" style="color:var(--danger)">{{ form.ausencia_motivo.errors|striptags }}</div>{% endif %}
+            </div>
+            <div class="{% if form.ausente_ate.errors %}has-error{% endif %}">
+              <label for="{{ form.ausente_ate.id_for_label }}">{{ form.ausente_ate.label }}</label>
+              {{ form.ausente_ate }}
+              {% if form.ausente_ate.help_text %}<div class="help">{{ form.ausente_ate.help_text }}</div>{% endif %}
+              {% if form.ausente_ate.errors %}<div class="help" style="color:var(--danger)">{{ form.ausente_ate.errors|striptags }}</div>{% endif %}
+            </div>
+          </div>
+        </div>
+
+        <div class="full" style="margin-top: 0.8rem; padding-top: 1rem; border-top: 1px solid var(--line);">
+          <h3 style="font-size: 1.05rem; margin: 0 0 0.25rem; color: var(--ink); display: flex; align-items: center; gap: 0.4rem;">
             📱 Destino das Máscaras (WhatsApp)
           </h3>
           <p class="help" style="margin: 0 0 0.8rem;">Configure para onde as máscaras dos tickets deste especialista devem ser enviadas:</p>
@@ -172,6 +205,16 @@
   if (sel) {
     sel.addEventListener('change', update);
     update();
+  }
+
+  const chkAusente = document.getElementById('id_ausente');
+  const bAusencia = document.getElementById('bloco-ausencia');
+  function updateAusencia() {
+    if (bAusencia && chkAusente) bAusencia.style.display = chkAusente.checked ? 'block' : 'none';
+  }
+  if (chkAusente) {
+    chkAusente.addEventListener('change', updateAusencia);
+    updateAusencia();
   }
 })();
 </script>

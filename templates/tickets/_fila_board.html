@@ -36,7 +36,14 @@
         <tr class="{% if t.is_sla_violado %}sla-violado{% endif %}"
             {% if t.is_sla_violado %}title="SLA estourado — priorize este atendimento"{% endif %}>
           <td><a class="protocolo" href="{% url 'ticket_detalhe' t.protocolo %}">{{ t.protocolo }}</a></td>
-          <td>{{ t.parceiro.nome }}</td>
+          <td>
+            {{ t.parceiro.nome }}
+            {% if t.cobertura_de %}
+              <span class="pill" title="Cobertura: especialista {{ t.cobertura_de.get_full_name|default:t.cobertura_de.username }} está ausente">
+                Cobertura · {{ t.cobertura_de.first_name|default:t.cobertura_de.username }}
+              </span>
+            {% endif %}
+          </td>
           <td class="cell-clip" title="{{ t.get_tipo_display }}">{{ t.get_tipo_display }}</td>
           <td>{{ t.pedido|default:"—" }}</td>
           <td class="cell-osab">
