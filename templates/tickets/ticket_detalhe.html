@@ -215,6 +215,20 @@
       </div>
     </div>
 
+    {% if pode_reabrir_novo %}
+    <div class="panel" style="margin-bottom:1rem">
+      <div class="panel-h"><h2>Ação do admin</h2></div>
+      <div class="panel-b">
+        <p class="help" style="margin-top:0">Situação atual: <strong>{{ ticket.get_status_display }}</strong>. Devolve o ticket para <strong>Novo</strong> (A tratar) e registra uma nota interna.</p>
+        <form method="post" onsubmit="return confirm('Voltar o ticket {{ ticket.protocolo }} para Novo?');">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="reabrir_novo">
+          <button class="btn btn-secondary" type="submit">Voltar para Novo</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+
     <div class="panel" style="margin-bottom:1rem">
       <div class="panel-h"><h2>Máscaras de encaminhamento</h2></div>
       <div class="panel-b">

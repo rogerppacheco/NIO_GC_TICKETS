@@ -1384,6 +1384,30 @@ def ticket_detalhe(request: HttpRequest, protocolo: str) -> HttpResponse:
                     return _resposta_ticket_em_uso(request, protocolo)
                 messages.success(request, "Mensagem registrada.")
                 return redirect("ticket_detalhe", protocolo=ticket.protocolo)
+        elif action == "reabrir_novo":
+            if not eh_admin(request.user):
+                raise Http404("Página não encontrada.")
+            try:
+                with transaction.atomic():
+                    ticket = ticket_para_usuario(request.user, protocolo, for_update=True)
+                    if ticket.status == StatusTicket.NOVO:
+                        messages.info(request, "O ticket já está como Novo.")
+                        return redirect("ticket_detalhe", protocolo=ticket.protocolo)
+                    anterior = ticket.get_status_display()
+                    ticket.status = StatusTicket.NOVO
+                    ticket.resolvido_em = None
+                    ticket.save(update_fields=["status", "resolvido_em", "atualizado_em"])
+                    Mensagem.objects.create(
+                        ticket=ticket,
+                        autor=request.user,
+                        autor_nome=request.user.get_username(),
+                        corpo=f"Status alterado de {anterior} para Novo pelo admin.",
+                        interno=True,
+                    )
+            except (OperationalError, DatabaseError):
+                return _resposta_ticket_em_uso(request, protocolo)
+            messages.success(request, f"Ticket {ticket.protocolo} voltou para Novo (A tratar).")
+            return redirect("ticket_detalhe", protocolo=ticket.protocolo)
         elif action == "anexo":
             anexo_form = AnexoForm(request.POST, request.FILES)
             if anexo_form.is_valid():
@@ -1475,6 +1499,7 @@ def ticket_detalhe(request: HttpRequest, protocolo: str) -> HttpResponse:
             "mascaras": mascaras,
             "mascaras_prontas": mascaras_prontas,
             "eh_admin_spec": eh_admin_spec,
+            "pode_reabrir_novo": eh_admin(request.user) and ticket.status != StatusTicket.NOVO,
             "especialista_parceiro": spec,
             "destino_mascara_especialista": dest_info_spec,
             "destinos_wpp": destinos_wpp,
