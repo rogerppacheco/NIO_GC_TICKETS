@@ -62,6 +62,7 @@ BONUS_M10_MESES = 10
 CORTES_CICLO_EXCECAO: dict[tuple[int, int], int] = {
     (2026, 12): 12,
 }
+CONVERSAO_VL_GROSS_PLANO_OPERACAO = 0.75
 
 
 def _atualizar_progresso_osab(lote, progresso: int, etapa: str, *, force: bool = False) -> None:
@@ -649,6 +650,33 @@ def corte_primeiro_ciclo(ano: int, mes: int) -> int:
     return CORTES_CICLO_EXCECAO.get((int(ano), int(mes)), 15)
 
 
+def metas_plano_operacao_por_parceiro(ano: int, mes: int) -> dict[int, int]:
+    """Retorna {parceiro_id: meta_vl} a partir do Plano de Operação do mês."""
+    from tickets.models import PlanoOperacaoResposta
+
+    prefixo = f"{int(ano):04d}-{int(mes):02d}-"
+    qs = PlanoOperacaoResposta.objects.filter(
+        campanha__data_inicio__year=ano,
+        campanha__data_inicio__month=mes,
+    ).only("parceiro_id", "metas_vb_du")
+    resultado: dict[int, int] = {}
+    for resp in qs:
+        metas = resp.metas_vb_du or {}
+        total = 0
+        for chave, val in metas.items():
+            if not str(chave).startswith(prefixo):
+                continue
+            try:
+                n = int(val or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                total += n
+        if total > 0 and total > resultado.get(resp.parceiro_id, 0):
+            resultado[resp.parceiro_id] = total
+    return resultado
+
+
 def _data_local_osab(valor) -> date | None:
     if valor is None:
         return None
@@ -974,6 +1002,7 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
         c.parceiro_id: c
         for c in ConfiguracaoOSAB.objects.filter(ano=ano, mes=mes).select_related("parceiro")
     }
+    planos_op = metas_plano_operacao_por_parceiro(ano, mes)
     parceiros_por_id = {
         p.id: p for p in Parceiro.objects.filter(ativo=True)
     }
@@ -997,6 +1026,18 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
                 sem_parceiro.append(pdv_nome)
                 continue
         config = configs_osab.get(parceiro.id)
+        if not config and parceiro.id in planos_op:
+            meta_vl_po = planos_op[parceiro.id]
+            config = ConfiguracaoOSAB(
+                parceiro=parceiro,
+                ano=ano,
+                mes=mes,
+                meta_vl=meta_vl_po,
+                meta_gross=round(meta_vl_po * CONVERSAO_VL_GROSS_PLANO_OPERACAO),
+            )
+            origem_metas = "plano_operacao"
+        else:
+            origem_metas = "configuracao" if config else ""
 
         vls = [
             v
@@ -1025,6 +1066,8 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
             "mes": mes,
             "anomes": anomes(ano, mes),
         }
+        if origem_metas:
+            detalhes["origem_metas"] = origem_metas
         status = "Ok"
         atingimento_vl = atingimento_gross = comissao_proj = None
         capilaridade = None

@@ -6691,6 +6691,47 @@ class ProjecaoCiclosOsabTests(TestCase):
         self.assertIn("*1º Ciclo (01/11 a 15/11):*", msg)
         self.assertNotIn("2º Ciclo", msg)
 
+    def test_fallback_metas_pelo_plano_operacao_e_comando_cli(self):
+        from datetime import date as d
+        from django.core.management import call_command
+
+        from gestao.models import ConfiguracaoOSAB, HistoricoOSAB
+        from gestao.pipelines.osab import calcular_osab
+        from tickets.models import CampanhaFormulario, PlanoOperacaoResposta
+
+        pdv = Parceiro.objects.create(codigo_pdv="c_po1", nome="ORIGAMI MULTI")
+        campanha = CampanhaFormulario.objects.create(
+            slug="plano-op-dez-2026-test",
+            titulo="Plano Dezembro 2026",
+            data_inicio=d(2026, 12, 1),
+            data_fim=d(2026, 12, 31),
+            ativo=True,
+        )
+        PlanoOperacaoResposta.objects.create(
+            campanha=campanha,
+            parceiro=pdv,
+            status=PlanoOperacaoResposta.Status.ENVIADO,
+            metas_vb_du={"2026-12-02": 10, "2026-12-15": 10},  # Meta VL = 20 -> Meta Gross = 15 (75%)
+        )
+        self._venda(pdv, "PO1", 5, mes=12, ano=2026)
+
+        # Sem ConfiguracaoOSAB: calcular_osab usa fallback do Plano de Operação
+        calcular_osab(2026, 12, parceiros=[pdv])
+        hist = HistoricoOSAB.objects.get(parceiro=pdv)
+        self.assertEqual(hist.status, "Ok")
+        self.assertEqual(hist.detalhes.get("origem_metas"), "plano_operacao")
+        self.assertEqual(hist.detalhes.get("meta_vl"), 20)
+        self.assertEqual(hist.detalhes.get("meta_gross"), 15)
+        self.assertIn("Relatório financeiro e desempenho - ORIGAMI MULTI", hist.mensagem)
+        self.assertIn("Projeção de Ciclos (Comissão Básica)", hist.mensagem)
+
+        # Comando CLI persiste ConfiguracaoOSAB e recalcula
+        self.assertFalse(ConfiguracaoOSAB.objects.filter(parceiro=pdv, ano=2026, mes=12).exists())
+        call_command("preencher_metas_plano_operacao", "--ano", "2026", "--mes", "12")
+        cfg = ConfiguracaoOSAB.objects.get(parceiro=pdv, ano=2026, mes=12)
+        self.assertEqual(cfg.meta_vl, 20)
+        self.assertEqual(cfg.meta_gross, 15)
+
 
 class CalendarioDuTests(TestCase):
     def test_garante_mes_com_padrao_e_feriado(self):
