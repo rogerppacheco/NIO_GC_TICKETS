@@ -6504,6 +6504,194 @@ class ComissaoPapTests(TestCase):
         )
 
 
+class ProjecaoCiclosOsabTests(TestCase):
+    def _venda(self, pdv: Parceiro, pedido: str, dia: int, mes: int = 12, ano: int = 2026, vel: str = "500 MEGA"):
+        from gestao.models import VendaOSAB
+
+        dt = timezone.make_aware(datetime(ano, mes, dia, 12, 0))
+        return VendaOSAB.objects.create(
+            pedido=pedido,
+            dt_ref=dt,
+            pdv_nome=pdv.nome,
+            parceiro=pdv,
+            data_abertura=dt,
+            data_fechamento=dt,
+            situacao="Concluído",
+            velocidade=vel,
+        )
+
+    def test_corte_padrao_e_excecao_dezembro_2026(self):
+        from gestao.pipelines.osab import corte_primeiro_ciclo
+
+        self.assertEqual(corte_primeiro_ciclo(2026, 12), 12)
+        self.assertEqual(corte_primeiro_ciclo(2026, 11), 15)
+        self.assertEqual(corte_primeiro_ciclo(2027, 1), 15)
+
+    def test_projecao_ciclos_dezembro_2026_com_producao_2q(self):
+        from datetime import date as d
+
+        from gestao.models import ConfiguracaoOSAB, PoliticaComissao
+        from gestao.pipelines.osab import calcular_ciclos_osab, montar_mensagem_osab
+
+        pdv = Parceiro.objects.create(codigo_pdv="c_ciclo1", nome="SUPORTE SMART")
+        politica = PoliticaComissao.vigente()
+        politica.comissao_500 = 350
+        politica.save()
+        # 2 vendas no 1º ciclo (01..12/12) e 2 vendas no 2º ciclo (13..20/12)
+        v1 = self._venda(pdv, "C1", 5)
+        v2 = self._venda(pdv, "C2", 12)
+        v3 = self._venda(pdv, "C3", 13)
+        v4 = self._venda(pdv, "C4", 18)
+        # Pesos uniformes (1.0 por dia) para facilitar conferência exata
+        pesos_gross = {str(dia): 1.0 for dia in range(1, 32)}
+        # Hoje = 21/12/2026 -> d_max = 20
+        # 2º ciclo: dias 13..31 (19 dias), fechados 13..20 (8 dias) -> fator = 19 / 8 = 2.375
+        ciclos = calcular_ciclos_osab(
+            [v1, v2, v3, v4],
+            politica,
+            pesos_gross,
+            d(2026, 12, 21),
+            2026,
+            12,
+            is_mes_passado=False,
+            pracas=set(),
+        )
+        self.assertEqual(len(ciclos), 2)
+        c1, c2 = ciclos
+        self.assertEqual(c1["status"], "fechado")
+        self.assertEqual(c1["inicio"], 1)
+        self.assertEqual(c1["fim"], 12)
+        self.assertEqual(c1["gross_realizado"], 2)
+        self.assertAlmostEqual(c1["comissao_realizada"], 700.0)
+
+        self.assertEqual(c2["status"], "em_andamento")
+        self.assertEqual(c2["inicio"], 13)
+        self.assertEqual(c2["fim"], 31)
+        self.assertEqual(c2["ate_dia"], 20)
+        self.assertEqual(c2["gross_realizado"], 2)
+        self.assertAlmostEqual(c2["comissao_realizada"], 700.0)
+        self.assertAlmostEqual(c2["gross_projetado"], 2 * (19 / 8))
+        self.assertAlmostEqual(c2["comissao_projetada"], 700.0 * (19 / 8))
+
+        cfg = ConfiguracaoOSAB.objects.create(
+            parceiro=pdv, ano=2026, mes=12, meta_vl=50, meta_gross=40
+        )
+        msg = montar_mensagem_osab(
+            pdv.nome,
+            d(2026, 12, 21),
+            2026,
+            12,
+            10,
+            4,
+            cfg,
+            15.0,
+            6.0,
+            30.0,
+            15.0,
+            {"500": 4},
+            0,
+            0,
+            1400.0,
+            0.0,
+            2100.0,
+            0.0,
+            2100.0,
+            None,
+            ciclos=ciclos,
+        )
+        self.assertIn("📆 *Projeção de Ciclos (Comissão Básica):*", msg)
+        self.assertIn("*1º Ciclo (01/12 a 12/12) - Fechado:* R$ 700,00 (2 gross)", msg)
+        self.assertIn("*2º Ciclo (13/12 a 31/12):*", msg)
+        self.assertIn("Realizado (13/12 a 20/12): R$ 700,00 (2 gross)", msg)
+        self.assertIn("*Projetado 2º Ciclo: R$ 1.662,50 (5 gross)*", msg)
+
+    def test_projecao_ciclos_alerta_caixa_quando_2q_zerado(self):
+        from datetime import date as d
+
+        from gestao.models import PoliticaComissao
+        from gestao.pipelines.osab import calcular_ciclos_osab
+
+        pdv = Parceiro.objects.create(codigo_pdv="c_ciclo2", nome="PARADO 2Q")
+        politica = PoliticaComissao.vigente()
+        politica.comissao_500 = 350
+        politica.save()
+        # Só produziu no 1º ciclo; 2º ciclo zerado até 20/12
+        v1 = self._venda(pdv, "Z1", 8)
+        pesos_gross = {str(dia): 1.0 for dia in range(1, 32)}
+        ciclos = calcular_ciclos_osab(
+            [v1],
+            politica,
+            pesos_gross,
+            d(2026, 12, 21),
+            2026,
+            12,
+            is_mes_passado=False,
+            pracas=set(),
+        )
+        c1, c2 = ciclos
+        self.assertEqual(c1["comissao_realizada"], 350.0)
+        self.assertEqual(c2["status"], "em_andamento")
+        self.assertEqual(c2["gross_realizado"], 0)
+        self.assertEqual(c2["comissao_realizada"], 0.0)
+        self.assertEqual(c2["comissao_projetada"], 0.0)
+
+    def test_projecao_ciclos_primeira_quinzena_omite_segundo_ciclo(self):
+        from datetime import date as d
+
+        from gestao.models import ConfiguracaoOSAB, PoliticaComissao
+        from gestao.pipelines.osab import calcular_ciclos_osab, montar_mensagem_osab
+
+        pdv = Parceiro.objects.create(codigo_pdv="c_ciclo3", nome="INICIO MES")
+        politica = PoliticaComissao.vigente()
+        politica.comissao_500 = 350
+        politica.save()
+        v1 = self._venda(pdv, "N1", 4, mes=11, ano=2026)
+        pesos_gross = {str(dia): 1.0 for dia in range(1, 31)}
+        ciclos = calcular_ciclos_osab(
+            [v1],
+            politica,
+            pesos_gross,
+            d(2026, 11, 10),
+            2026,
+            11,
+            is_mes_passado=False,
+            pracas=set(),
+        )
+        self.assertEqual(ciclos[0]["status"], "em_andamento")
+        self.assertEqual(ciclos[0]["inicio"], 1)
+        self.assertEqual(ciclos[0]["fim"], 15)
+        self.assertEqual(ciclos[1]["status"], "nao_iniciado")
+
+        cfg = ConfiguracaoOSAB.objects.create(
+            parceiro=pdv, ano=2026, mes=11, meta_vl=10, meta_gross=10
+        )
+        msg = montar_mensagem_osab(
+            pdv.nome,
+            d(2026, 11, 10),
+            2026,
+            11,
+            2,
+            1,
+            cfg,
+            5.0,
+            3.0,
+            50.0,
+            30.0,
+            {"500": 1},
+            0,
+            0,
+            350.0,
+            0.0,
+            1050.0,
+            0.0,
+            1050.0,
+            None,
+            ciclos=ciclos,
+        )
+        self.assertIn("*1º Ciclo (01/11 a 15/11):*", msg)
+        self.assertNotIn("2º Ciclo", msg)
+
+
 class CalendarioDuTests(TestCase):
     def test_garante_mes_com_padrao_e_feriado(self):
         from datetime import date as d

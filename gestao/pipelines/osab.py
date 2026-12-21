@@ -43,7 +43,7 @@ from ..terceiros import (
 )
 from tickets.models import Parceiro
 
-from .comissao import receita_mix
+from .comissao import pracas_btu_ativas, receita_mix
 
 ALIASES_PEDIDO = ["PEDIDO", "NUMERO_PEDIDO", "PEDIDO_ID", "NUMERO_ORDEM"]
 ALIASES_DT_REF = ["DT_REF", "DATA_REF", "DT_REFERENCIA", "DATA_REFERENCIA"]
@@ -57,6 +57,11 @@ STATUS_IGNORADOS = [
 ]
 BONUS_M10_VALOR = 150
 BONUS_M10_MESES = 10
+# Padrão de pagamento Nio: 1º ciclo dias 01 a 15, 2º ciclo dia 16 ao fim do mês.
+# Exceções pontuais (ex.: parada do posto fiscal em dez/2026: 1Q até dia 12, 2Q dia 13 a 31).
+CORTES_CICLO_EXCECAO: dict[tuple[int, int], int] = {
+    (2026, 12): 12,
+}
 
 
 def _atualizar_progresso_osab(lote, progresso: int, etapa: str, *, force: bool = False) -> None:
@@ -639,6 +644,109 @@ def _projecao_linear(realizado: float, hoje_ref: date, ano: int, mes: int) -> fl
     return (realizado / base) * dias_totais
 
 
+def corte_primeiro_ciclo(ano: int, mes: int) -> int:
+    """Último dia do 1º ciclo (padrão: dia 15; exceções em CORTES_CICLO_EXCECAO)."""
+    return CORTES_CICLO_EXCECAO.get((int(ano), int(mes)), 15)
+
+
+def _data_local_osab(valor) -> date | None:
+    if valor is None:
+        return None
+    if isinstance(valor, datetime):
+        if timezone.is_aware(valor):
+            return timezone.localtime(valor).date()
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    return None
+
+
+def calcular_ciclos_osab(
+    concluidos: list[VendaOSAB],
+    politica: PoliticaComissao,
+    pesos_gross: dict,
+    hoje_ref: date,
+    ano: int,
+    mes: int,
+    *,
+    is_mes_passado: bool = False,
+    pracas: set[str] | None = None,
+) -> list[dict]:
+    """Calcula realizado e projeção (comissão básica) dos dois ciclos do mês.
+
+    Projeta o ciclo em andamento pelo ritmo da própria quinzena, para refletir
+    imediatamente quedas ou paradas recentes de produção (risco de caixa).
+    """
+    ultimo_dia = monthrange(ano, mes)[1]
+    corte = min(max(1, corte_primeiro_ciclo(ano, mes)), ultimo_dia - 1)
+    d_max = ultimo_dia if is_mes_passado else _dias_civis_fechados(hoje_ref, ano, mes)
+
+    vendas_c1: list[VendaOSAB] = []
+    vendas_c2: list[VendaOSAB] = []
+    for venda in concluidos:
+        dt = _data_local_osab(venda.data_fechamento)
+        if dt is None:
+            continue
+        if (dt.year, dt.month) < (ano, mes) or (
+            dt.year == ano and dt.month == mes and dt.day <= corte
+        ):
+            vendas_c1.append(venda)
+        else:
+            vendas_c2.append(venda)
+
+    eps = 1e-9
+    ciclos: list[dict] = []
+    for numero, ini, fim, vendas_c in (
+        (1, 1, corte, vendas_c1),
+        (2, corte + 1, ultimo_dia, vendas_c2),
+    ):
+        gross_real = len(vendas_c)
+        rec = receita_mix(vendas_c, politica, float(gross_real), pracas=pracas)
+        comissao_real = float(rec["comissao_realizada"])
+        if is_mes_passado or d_max >= fim:
+            status = "fechado"
+            ate_dia = fim
+            gross_proj = float(gross_real)
+            comissao_proj = comissao_real
+        elif d_max < ini:
+            status = "nao_iniciado"
+            ate_dia = None
+            gross_proj = None
+            comissao_proj = None
+        else:
+            status = "em_andamento"
+            ate_dia = d_max
+            acc_du = sum(
+                float(pesos_gross.get(str(d), 0) or 0) for d in range(ini, d_max + 1)
+            )
+            total_du = sum(
+                float(pesos_gross.get(str(d), 0) or 0) for d in range(ini, fim + 1)
+            )
+            if acc_du > eps and total_du > eps:
+                fator = total_du / acc_du
+            else:
+                dias_fechados = max(1, d_max - ini + 1)
+                dias_totais = fim - ini + 1
+                fator = dias_totais / dias_fechados
+            gross_proj = gross_real * fator
+            comissao_proj = comissao_real * fator
+
+        ciclos.append(
+            {
+                "numero": numero,
+                "inicio": ini,
+                "fim": fim,
+                "ate_dia": ate_dia,
+                "status": status,
+                "gross_realizado": gross_real,
+                "gross_projetado": gross_proj,
+                "comissao_realizada": comissao_real,
+                "comissao_projetada": comissao_proj,
+            }
+        )
+    return ciclos
+
+
 PLANOS_LOW = {"400", "500", "600"}
 PLANOS_HIGH = {"800", "1000", "1000_mesh"}
 
@@ -706,6 +814,7 @@ def montar_mensagem_osab(
     bonus_proj: float,
     comissao_proj: float,
     capilaridade: dict | None,
+    ciclos: list[dict] | None = None,
 ) -> str:
     mes_label = f"{mes:02d}/{ano}"
     fechados = _dias_civis_fechados(hoje_ref, ano, mes)
@@ -772,8 +881,33 @@ def montar_mensagem_osab(
             f"   - Bônus: {_brl(bonus_proj)}",
             f"   - *Total Projetado: {_brl(comissao_proj)} (Ticket Médio: {_brl(ticket)})*",
             f"   - *GAP Financeiro: {_brl(gap)}*",
-            "_Valores de comissão apenas simulados, não devem ser considerados para validação de ciclo de pagamento._",
         ]
+    )
+    ciclos_visiveis = [c for c in (ciclos or []) if c.get("status") != "nao_iniciado"]
+    if ciclos_visiveis:
+        partes.append("📆 *Projeção de Ciclos (Comissão Básica):*")
+        for c in ciclos_visiveis:
+            num = c["numero"]
+            ini_lbl = f"{int(c['inicio']):02d}/{mes:02d}"
+            fim_lbl = f"{int(c['fim']):02d}/{mes:02d}"
+            if c["status"] == "fechado":
+                partes.append(
+                    f"   - *{num}º Ciclo ({ini_lbl} a {fim_lbl}) - Fechado:* "
+                    f"{_brl(c['comissao_realizada'])} ({int(c['gross_realizado'])} gross)"
+                )
+            else:
+                ate_lbl = f"{int(c['ate_dia']):02d}/{mes:02d}"
+                partes.extend(
+                    [
+                        f"   - *{num}º Ciclo ({ini_lbl} a {fim_lbl}):*",
+                        f"     • Realizado ({ini_lbl} a {ate_lbl}): "
+                        f"{_brl(c['comissao_realizada'])} ({int(c['gross_realizado'])} gross)",
+                        f"     • *Projetado {num}º Ciclo: "
+                        f"{_brl(c['comissao_projetada'])} ({float(c['gross_projetado']):.0f} gross)*",
+                    ]
+                )
+    partes.append(
+        "_Valores de comissão apenas simulados, não devem ser considerados para validação de ciclo de pagamento._"
     )
     return "\n".join(partes)
 
@@ -843,6 +977,8 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
     parceiros_por_id = {
         p.id: p for p in Parceiro.objects.filter(ativo=True)
     }
+    politica = PoliticaComissao.vigente()
+    pracas = pracas_btu_ativas()
     gerados = 0
     sem_parceiro = []
 
@@ -929,6 +1065,7 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
                 "_Cadastre as metas OSAB deste PDV para ver atingimento e comissão._"
             )
         else:
+            pesos_gross: dict = {}
             if is_mes_passado:
                 proj_vl, proj_gross = float(realizado_vl), float(realizado_gross)
             else:
@@ -951,8 +1088,17 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
             atingimento_vl = (proj_vl / config.meta_vl * 100) if config.meta_vl > 0 else 0
             atingimento_gross = (proj_gross / config.meta_gross * 100) if config.meta_gross > 0 else 0
 
-            politica = PoliticaComissao.vigente()
-            receita = receita_mix(concluidos, politica, proj_gross)
+            receita = receita_mix(concluidos, politica, proj_gross, pracas=pracas)
+            ciclos = calcular_ciclos_osab(
+                concluidos,
+                politica,
+                pesos_gross,
+                hoje_ref,
+                ano,
+                mes,
+                is_mes_passado=is_mes_passado,
+                pracas=pracas,
+            )
             comissao_base = receita["comissao_realizada"]
             bonus_m10 = None
             if config.tem_bonus_m10:
@@ -996,6 +1142,7 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
                     "comissao_bonus": bonus,
                     "comissao_realizada": comissao_base + bonus,
                     "comissao_projetada": comissao_proj,
+                    "ciclos": ciclos,
                 }
             )
             if bonus_m10:
@@ -1021,6 +1168,7 @@ def calcular_osab(ano: int, mes: int, parceiros=None) -> dict:
                 bonus_proj,
                 comissao_proj,
                 capilaridade,
+                ciclos=ciclos,
             )
 
         HistoricoOSAB.objects.create(
