@@ -19,7 +19,7 @@ from gestao.models import (
     RelatorioFPD,
     VendaOSAB,
 )
-from gestao.parceiros import normalizar_pdv, resolver_parceiro_id
+from gestao.parceiros import indice_parceiros, normalizar_pdv, resolver_parceiro_id
 from gestao.periodo import periodo_ativo, salvar_periodo
 from gestao.pipelines.churn import processar_churn
 from gestao.pipelines.fpd import processar_fpd
@@ -172,6 +172,22 @@ class ParceiroMatchTests(TestCase):
         )
         self.assertEqual(resolver_parceiro_id("FENIX"), fenix.id)
         self.assertEqual(resolver_parceiro_id("JS"), js.id)
+
+    def test_pdv_inativo_nao_cai_no_prefixo_de_outro_ativo(self):
+        """JS TELECOM SC inativo não pode ser vinculado a JS TELECOM ativo."""
+        js = Parceiro.objects.create(codigo_pdv="1069206", nome="JS TELECOM")
+        Parceiro.objects.create(
+            codigo_pdv="1069560",
+            nome="JS TELECOM SC",
+            ativo=False,
+        )
+        self.assertEqual(resolver_parceiro_id("JS TELECOM"), js.id)
+        self.assertIsNone(resolver_parceiro_id("JS TELECOM SC"))
+        self.assertEqual(
+            resolver_parceiro_id("JS TELECOM", indice_parceiros()),
+            js.id,
+        )
+        self.assertIsNone(resolver_parceiro_id("JS TELECOM SC", indice_parceiros()))
 
 
 class SysmapImportTests(TestCase):
@@ -1696,6 +1712,33 @@ class FpdChurnTests(TestCase):
         self.assertEqual(tpd_emp.total_abertas, 1)
         self.assertIn("Terceira fatura", tpd_emp.mensagem)
         self.assertIn("TPD consolidado · Empresarial", tpd_emp.mensagem)
+
+    def test_fpd_pdv_inativo_nao_entra_no_prefixo_de_outro(self):
+        mes = timezone.localdate().strftime("%m/%Y")
+        js = Parceiro.objects.create(codigo_pdv="1069206", nome="JS TELECOM")
+        Parceiro.objects.create(
+            codigo_pdv="1069560",
+            nome="JS TELECOM SC",
+            ativo=False,
+        )
+        arquivo = _xlsx(
+            [
+                ["JS TELECOM", mes, "Aberta", "15 a 30 Dias", "FPD"],
+                ["JS TELECOM SC", mes, "Aberta", "15 a 30 Dias", "FPD"],
+                ["JS TELECOM SC", mes, "Paga", "0 A 15 DIAS", "FPD"],
+            ],
+            ["APELIDO", "REF_VENCTO", "SITUACAO_FATURA_MENSAL", "FAIXA", "INDICADOR"],
+        )
+        lote = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="js.xlsx", ok=True)
+        resumo = processar_fpd(arquivo, "js.xlsx", lote)
+        self.assertEqual(resumo["pdvs"], 1)
+        self.assertIn("JS TELECOM SC", resumo["sem_parceiro"])
+        rel = RelatorioFPD.objects.get(parceiro=js, indicador="FPD", segmento="todos")
+        self.assertEqual(rel.pdv_nome, "JS TELECOM")
+        self.assertEqual(rel.total_faturas, 1)
+        self.assertFalse(
+            RelatorioFPD.objects.filter(parceiro=js, pdv_nome="JS TELECOM SC").exists()
+        )
 
     def test_parse_periodo_yyyymm_float(self):
         from gestao.pipelines.fpd import _parse_periodo

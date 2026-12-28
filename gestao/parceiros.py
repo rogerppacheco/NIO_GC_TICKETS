@@ -43,8 +43,19 @@ def normalizar_pdv(nome: str) -> str:
     return normalizar_razao(nome)
 
 
-def indice_parceiros() -> list[tuple[int, str, str, str]]:
-    """id, nome, nome_norm, razao_norm (cadastro Sym/comissionamento)."""
+class IndiceParceiros(list):
+    """Índice de PDVs ativos, com os inativos à parte para bloquear prefixo indevido."""
+
+    def __init__(
+        self,
+        ativos: list[tuple[int, str, str, str]],
+        inativos: list[tuple[int, str, str, str]] | None = None,
+    ):
+        super().__init__(ativos)
+        self.inativos = list(inativos or [])
+
+
+def _linhas_indice(qs) -> list[tuple[int, str, str, str]]:
     return [
         (
             p.id,
@@ -52,8 +63,39 @@ def indice_parceiros() -> list[tuple[int, str, str, str]]:
             normalizar_pdv(p.nome),
             normalizar_razao(p.razao_social),
         )
-        for p in Parceiro.objects.filter(ativo=True).order_by("nome")
+        for p in qs
     ]
+
+
+def indice_parceiros() -> IndiceParceiros:
+    """id, nome, nome_norm, razao_norm (cadastro Sym/comissionamento)."""
+    ativos = _linhas_indice(Parceiro.objects.filter(ativo=True).order_by("nome"))
+    inativos = _linhas_indice(Parceiro.objects.filter(ativo=False).order_by("nome"))
+    return IndiceParceiros(ativos, inativos)
+
+
+def _casa_exato(bruto: str, indice: list[tuple[int, str, str, str]]) -> int | None:
+    for pid, nome_cad, _, _ in indice:
+        if nome_cad.casefold() == bruto.casefold():
+            return pid
+    alvo_norm = normalizar_pdv(bruto)
+    if alvo_norm:
+        for pid, _, pdv_norm, razao_cad in indice:
+            if alvo_norm == pdv_norm or (razao_cad and alvo_norm == razao_cad):
+                return pid
+    razao_norm = normalizar_razao(bruto)
+    if razao_norm:
+        for pid, _, _, razao_cad in indice:
+            if razao_cad and razao_norm == razao_cad:
+                return pid
+    return None
+
+
+def _indice_inativos(indice: list[tuple[int, str, str, str]]) -> list[tuple[int, str, str, str]]:
+    inativos = getattr(indice, "inativos", None)
+    if inativos is not None:
+        return inativos
+    return _linhas_indice(Parceiro.objects.filter(ativo=False).order_by("nome"))
 
 
 def resolver_parceiro_id(nome: str, indice: list[tuple[int, str, str, str]] | None = None) -> int | None:
@@ -64,24 +106,18 @@ def resolver_parceiro_id(nome: str, indice: list[tuple[int, str, str, str]] | No
     if not bruto:
         return None
 
-    for pid, nome_cad, _, _ in indice:
-        if nome_cad.casefold() == bruto.casefold():
-            return pid
+    pid_exato = _casa_exato(bruto, indice)
+    if pid_exato is not None:
+        return pid_exato
 
-    # Match exato (nome/razão normalizados) tem prioridade absoluta.
-    alvo_norm = normalizar_pdv(bruto)
-    if alvo_norm:
-        for pid, _, pdv_norm, razao_cad in indice:
-            if alvo_norm == pdv_norm or (razao_cad and alvo_norm == razao_cad):
-                return pid
+    # PDV inativo com nome/razão iguais não pode cair no prefixo de outro cadastro.
+    # Ex.: JS TELECOM SC (inativo) não pode casar com JS TELECOM (ativo).
+    if _casa_exato(bruto, _indice_inativos(indice)) is not None:
+        return None
 
     razao_norm = normalizar_razao(bruto)
     if not razao_norm:
         return None
-
-    for pid, _, _, razao_cad in indice:
-        if razao_cad and razao_norm == razao_cad:
-            return pid
 
     alvos: list[str] = []
     if razao_norm in RAZAO_ALIASES_PDV:
