@@ -4,7 +4,7 @@
 <div class="hero">
   <div>
     <h1>Mensagem livre</h1>
-    <p>Texto solto no WhatsApp logado desta conta. Não é comunicado. Só entra conversa que já está aberta nesse número.</p>
+    <p>Texto solto no WhatsApp logado desta conta. Não é comunicado. A lista traz os grupos, as conversas e os contatos salvos nesse número.</p>
   </div>
   <a class="btn btn-secondary" href="{% url 'gestao_envios' %}?escopo={{ gestao_escopo|default:'meus' }}">Ver envios</a>
 </div>
@@ -35,7 +35,7 @@
   <div class="panel-b">
     {% if grupos or individuais %}
       <label for="busca-conversa">Buscar</label>
-      <input id="busca-conversa" type="search" placeholder="Nome do grupo ou do contato" autocomplete="off">
+      <input id="busca-conversa" type="search" placeholder="Nome do grupo, do contato ou número" autocomplete="off">
       <label for="conversa" style="margin-top:0.75rem;display:block">Conversa</label>
       <select id="conversa" name="conversa" class="msg-livre-lista" size="12" required>
         {% if grupos %}
@@ -48,12 +48,12 @@
         {% if individuais %}
           <optgroup label="Individuais">
             {% for c in individuais %}
-              <option value="{{ c.jid }}">{{ c.nome }}</option>
+              <option value="{{ c.jid }}">{{ c.rotulo|default:c.nome }}</option>
             {% endfor %}
           </optgroup>
         {% endif %}
       </select>
-      <p class="help">{{ grupos|length }} grupo(s) e {{ individuais|length }} conversa(s) individual(is) já abertas. Não dá para digitar um número novo.</p>
+      <p class="help">{{ grupos|length }} grupo(s) e {{ individuais|length }} conversa(s) ou contato(s) individual(is) deste WhatsApp. Não dá para digitar um número novo.</p>
       <label for="mensagem" style="margin-top:0.75rem;display:block">Mensagem</label>
       <textarea id="mensagem" name="mensagem" rows="8" placeholder="Digite a mensagem… (opcional se anexar imagem)"></textarea>
       <label for="imagem" style="margin-top:0.75rem;display:block">Imagem (opcional)</label>
@@ -68,7 +68,7 @@
         <button class="btn btn-primary" type="submit">Enviar</button>
       </div>
     {% else %}
-      <p class="help">Nenhuma conversa aberta para listar. Conecte o WhatsApp desta conta e abra o chat no celular antes de enviar por aqui.</p>
+      <p class="help">Nenhum grupo ou contato encontrado neste WhatsApp. Confira se o número está conectado e recarregue a página.</p>
     {% endif %}
   </div>
 </form>
@@ -79,10 +79,23 @@
   var busca = document.getElementById("busca-conversa");
   var lista = document.getElementById("conversa");
   if (!busca || !lista) return;
+  function normalizar(texto) {
+    return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+  var opcoes = Array.prototype.map.call(lista.options, function (opt) {
+    return { opt: opt, texto: normalizar(opt.textContent), numero: opt.value.indexOf("@s.whatsapp.net") !== -1 ? opt.value.split("@")[0] : "" };
+  });
   busca.addEventListener("input", function () {
-    var termo = busca.value.trim().toLowerCase();
-    Array.prototype.forEach.call(lista.options, function (opt) {
-      opt.hidden = termo !== "" && opt.textContent.toLowerCase().indexOf(termo) === -1;
+    var termo = normalizar(busca.value.trim());
+    var digitos = /^[\d\s()+-]+$/.test(termo) ? termo.replace(/\D/g, "") : "";
+    opcoes.forEach(function (item) {
+      var achou = termo === "" || item.texto.indexOf(termo) !== -1 ||
+        (digitos !== "" && item.numero.indexOf(digitos) !== -1);
+      item.opt.hidden = !achou;
+      if (!achou && item.opt.selected) item.opt.selected = false;
+    });
+    Array.prototype.forEach.call(lista.querySelectorAll("optgroup"), function (grupo) {
+      grupo.hidden = !grupo.querySelector("option:not([hidden])");
     });
   });
 })();

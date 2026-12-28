@@ -114,12 +114,7 @@ class EvolutionConnectionService:
             or "unknown"
         )
         normalized = str(state).lower()
-        owner = ""
-        for chave in ("owner", "wuid", "wid", "number"):
-            valor = inst.get(chave) or data.get(chave)
-            if valor:
-                owner = str(valor).split("@", 1)[0]
-                break
+        owner = self._extrair_owner(inst) or self._extrair_owner(data)
         return {
             "instanceName": self.instance_name,
             "state": normalized,
@@ -130,6 +125,36 @@ class EvolutionConnectionService:
             ),
             "evolutionConfigured": True,
         }
+
+    @staticmethod
+    def _extrair_owner(dados: Any) -> str:
+        if not isinstance(dados, dict):
+            return ""
+        for chave in ("ownerJid", "owner", "wuid", "wid", "number"):
+            valor = dados.get(chave)
+            if isinstance(valor, (str, int)) and str(valor).strip():
+                return str(valor).strip().split("@", 1)[0].split(":", 1)[0]
+        return ""
+
+    def get_owner(self) -> str:
+        """Número pareado. O connectionState da Evolution 2.x não traz o dono."""
+        from urllib.parse import quote
+
+        path = f"/instance/fetchInstances?instanceName={quote(self.instance_name)}"
+        try:
+            data = self._request("GET", path, timeout=10)
+        except EvolutionConnectionError:
+            return ""
+        itens = data.get("data") if isinstance(data.get("data"), list) else [data]
+        for item in itens:
+            if not isinstance(item, dict):
+                continue
+            inst = item.get("instance") if isinstance(item.get("instance"), dict) else item
+            nome = inst.get("name") or inst.get("instanceName")
+            if nome != self.instance_name:
+                continue
+            return self._extrair_owner(inst)
+        return ""
 
     def create_instance(self) -> dict[str, Any]:
         payload = {

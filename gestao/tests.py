@@ -6995,6 +6995,13 @@ class MensagemLivreTests(TestCase):
         self.inst = InstanciaWhatsApp.objects.create(
             user=self.spec, nome=f"nio_u{self.spec.pk}", estado="open", numero="5531988776655"
         )
+        from unittest.mock import MagicMock, patch
+
+        vazio = MagicMock(status_code=200, content=b"[]")
+        vazio.json.return_value = []
+        get = patch("gestao.messaging.syncwa.requests.get", return_value=vazio)
+        self.get_grupos = get.start()
+        self.addCleanup(get.stop)
 
     def _chats(self):
         return [
@@ -7044,9 +7051,10 @@ class MensagemLivreTests(TestCase):
         self.assertContains(r, 'accept="image/png,image/jpeg')
         self.assertNotContains(r, "Status")
         self.assertNotContains(r, "Canal")
-        url = post.call_args.args[0]
-        self.assertIn(f"/chat/findChats/{self.inst.nome}", url)
-        self.assertNotIn("/chat/findChats/nio_gc_tickets", url)
+        urls = [c.args[0] for c in post.call_args_list]
+        self.assertTrue(any(f"/chat/findChats/{self.inst.nome}" in u for u in urls))
+        self.assertFalse(any("nio_gc_tickets" in u for u in urls))
+        self.assertIn(f"/group/fetchAllGroups/{self.inst.nome}", self.get_grupos.call_args.args[0])
 
     def test_gestor_le_o_chip_central(self):
         from unittest.mock import patch
@@ -7061,7 +7069,77 @@ class MensagemLivreTests(TestCase):
         ):
             r = self.client.get(reverse("gestao_mensagem_livre"))
         self.assertEqual(r.status_code, 200)
-        self.assertIn("/chat/findChats/nio_gc_tickets", post.call_args.args[0])
+        self.assertTrue(
+            any("/chat/findChats/nio_gc_tickets" in c.args[0] for c in post.call_args_list)
+        )
+
+    def _post_sem_chats(self, url, **kwargs):
+        from unittest.mock import MagicMock
+
+        fake = MagicMock(status_code=200, content=b"{}")
+        if "findChats" in url:
+            fake.json.return_value = []
+        elif "findContacts" in url:
+            fake.json.return_value = [
+                {"remoteJid": "5531999887766@s.whatsapp.net", "pushName": "Empresário", "type": "contact", "isSaved": True},
+                {"remoteJid": "111@lid", "pushName": "Empresário", "type": "contact", "isSaved": True},
+                {"remoteJid": "222@lid", "pushName": "Contato LID", "type": "contact", "isSaved": True},
+                {"remoteJid": "5531900000000@s.whatsapp.net", "pushName": "Membro Solto", "type": "group_member", "isSaved": False},
+                {"remoteJid": "120363antigo@g.us", "pushName": "Grupo Antigo", "type": "group", "isSaved": True},
+            ]
+        else:
+            fake.json.return_value = {"key": {"id": "ml-livre"}}
+        return fake
+
+    def test_sem_chats_gravados_lista_grupos_e_contatos(self):
+        from unittest.mock import patch
+
+        from gestao.models import EnvioWhatsApp
+
+        self.get_grupos.return_value.json.return_value = [
+            {"id": "120363vivo@g.us", "subject": "Grupo Atual"},
+            {"id": "120363com@g.us", "subject": "Comunidade Pai", "isCommunity": True},
+        ]
+        self.client.force_login(self.gestor)
+        with (
+            patch(
+                "gestao.messaging.evolution_connection.EvolutionConnectionService.get_status",
+                return_value={"connected": True, "state": "open", "owner": ""},
+            ),
+            patch(
+                "gestao.messaging.evolution_connection.EvolutionConnectionService._request",
+                return_value={"data": [{"name": "nio_gc_tickets", "ownerJid": "5521979630377@s.whatsapp.net"}]},
+            ),
+            patch("gestao.messaging.syncwa.requests.post", side_effect=self._post_sem_chats),
+        ):
+            r = self.client.get(reverse("gestao_mensagem_livre"))
+            self.assertContains(r, "+55 (21) 97963-0377")
+            self.assertContains(r, "Grupo Atual")
+            self.assertContains(r, "Empresário · +55 (31) 99988-7766")
+            self.assertContains(r, "Contato LID")
+            self.assertNotContains(r, "111@lid")
+            self.assertNotContains(r, "Membro Solto")
+            self.assertNotContains(r, "Grupo Antigo")
+            self.assertNotContains(r, "Comunidade Pai")
+            self.client.post(
+                reverse("gestao_mensagem_livre"),
+                {"conversa": "120363vivo@g.us", "mensagem": "Oi grupo"},
+            )
+        envio = EnvioWhatsApp.objects.get(tipo=EnvioWhatsApp.Tipo.LIVRE)
+        self.assertEqual(envio.destino_nome, "Grupo Atual")
+
+    def test_falha_nos_grupos_usa_grupos_dos_contatos(self):
+        from unittest.mock import patch
+
+        import requests
+
+        from gestao.messaging.syncwa import listar_conversas
+
+        self.get_grupos.side_effect = requests.Timeout("lento")
+        with patch("gestao.messaging.syncwa.requests.post", side_effect=self._post_sem_chats):
+            lista = listar_conversas(instance="nio_gc_tickets")
+        self.assertTrue(lista["ok"])
+        self.assertIn("Grupo Antigo", [c["nome"] for c in lista["conversas"]])
 
     def test_envia_e_aparece_nos_envios(self):
         from unittest.mock import patch

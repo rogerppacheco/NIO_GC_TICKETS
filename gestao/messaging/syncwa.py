@@ -4,11 +4,13 @@ import base64
 import mimetypes
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 
 
 class SyncWAError(Exception):
@@ -259,14 +261,20 @@ def healthcheck(timeout: float = 5.0, *, instance: str | None = None) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def listar_grupos(timeout: float | None = None, *, instance: str | None = None) -> dict:
+def listar_grupos(
+    timeout: float | None = None,
+    *,
+    instance: str | None = None,
+    participantes: bool = True,
+) -> dict:
     """GET /group/fetchAllGroups — grupos da instância Evolution pareada."""
     if not syncwa_configurado():
         return {"ok": False, "error": "Evolution não configurada.", "groups": []}
     timeout = timeout if timeout is not None else _timeout()
+    com_participantes = "true" if participantes else "false"
     try:
         r = requests.get(
-            f"{_evo_url()}/group/fetchAllGroups/{_evo_instance(instance)}?getParticipants=true",
+            f"{_evo_url()}/group/fetchAllGroups/{_evo_instance(instance)}?getParticipants={com_participantes}",
             headers=_evo_headers(),
             timeout=timeout,
         )
@@ -303,6 +311,9 @@ def listar_grupos(timeout: float | None = None, *, instance: str | None = None) 
             gid = f"{re.sub(r'\D', '', gid)}@g.us"
         if gid in seen:
             continue
+        # O grupo-pai de uma comunidade não recebe mensagens.
+        if not participantes and g.get("isCommunity") is True:
+            continue
         seen.add(gid)
         parts = g.get("participants") or g.get("size") or []
         size = len(parts) if isinstance(parts, list) else (int(parts) if str(parts).isdigit() else "")
@@ -338,13 +349,26 @@ def _jid_conversa(item: dict) -> str:
     return ""
 
 
-def _nome_conversa(item: dict, jid: str, grupo: bool) -> str:
+def _nome_informado(item: dict) -> str:
     for chave in ("name", "pushName", "subject", "verifiedName", "notify"):
         valor = item.get(chave)
         if isinstance(valor, str) and valor.strip():
             return valor.strip()[:150]
+    return ""
+
+
+def _nome_conversa(item: dict, jid: str, grupo: bool) -> str:
+    nome = _nome_informado(item)
+    if nome:
+        return nome
     if grupo:
         return "Grupo"
+    ultima = item.get("lastMessage")
+    if isinstance(ultima, dict):
+        chave = ultima.get("key") if isinstance(ultima.get("key"), dict) else {}
+        push = ultima.get("pushName")
+        if chave.get("fromMe") is False and isinstance(push, str) and push.strip():
+            return push.strip()[:150]
     digitos = re.sub(r"\D", "", jid.split("@", 1)[0])
     return digitos or jid
 
@@ -362,7 +386,7 @@ def _lista_bruta(data: object) -> list:
     if isinstance(data, list):
         return data
     if isinstance(data, dict):
-        for chave in ("chats", "data", "response", "messages"):
+        for chave in ("chats", "contacts", "data", "response", "messages"):
             inner = data.get(chave)
             if isinstance(inner, list):
                 return inner
@@ -371,41 +395,156 @@ def _lista_bruta(data: object) -> list:
     return []
 
 
-def listar_conversas(timeout: float | None = None, *, instance: str | None = None) -> dict:
-    """Conversas já abertas no WhatsApp pareado. Não inclui número sem chat."""
-    if not syncwa_configurado():
-        return {"ok": False, "error": "Evolution não configurada.", "conversas": []}
-    timeout = timeout if timeout is not None else _timeout()
-    url = f"{_evo_url()}/chat/findChats/{_evo_instance(instance)}"
+_CONVERSAS_CACHE_SEG = 300
+_GRUPOS_FALHA_CACHE_SEG = 600
+
+
+def _cache_ler(chave: str):
+    if getattr(settings, "TESTING", False):
+        return None
+    try:
+        return cache.get(chave)
+    except Exception:
+        return None
+
+
+def _cache_gravar(chave: str, valor: object, segundos: int) -> None:
+    if getattr(settings, "TESTING", False):
+        return
+    try:
+        cache.set(chave, valor, segundos)
+    except Exception:
+        pass
+
+
+def _buscar_lista(recurso: str, instance: str, timeout: float) -> tuple[list | None, str]:
+    url = f"{_evo_url()}/chat/{recurso}/{instance}"
     try:
         status, body = _post_json(url, {}, _evo_headers(), timeout)
     except requests.RequestException as exc:
-        return {"ok": False, "error": f"Falha de rede: {exc}", "conversas": []}
+        return None, f"Falha de rede: {exc}"
     if status >= 400:
-        return {"ok": False, "error": f"HTTP {status}: {body}", "conversas": []}
+        return None, f"HTTP {status}: {body}"
+    return [item for item in _lista_bruta(body) if isinstance(item, dict)], ""
 
-    conversas: list[dict] = []
-    vistos: set[str] = set()
-    for item in _lista_bruta(body):
-        if not isinstance(item, dict):
+
+def _buscar_grupos_ao_vivo(instance: str, timeout: float) -> list[dict]:
+    chave_falha = f"whatsapp:grupos-falha:{instance}"
+    if _cache_ler(chave_falha):
+        return []
+    try:
+        res = listar_grupos(timeout, instance=instance, participantes=False)
+    except Exception:
+        res = {"ok": False}
+    if not res.get("ok"):
+        _cache_gravar(chave_falha, True, _GRUPOS_FALHA_CACHE_SEG)
+        return []
+    return list(res.get("groups") or [])
+
+
+def listar_conversas(
+    timeout: float | None = None,
+    *,
+    instance: str | None = None,
+    atualizar: bool = False,
+) -> dict:
+    """Conversas, grupos e contatos salvos do WhatsApp pareado.
+
+    O findChats da Evolution só enxerga chats com mensagem gravada. Quando a
+    gravação de mensagens está desligada, ele volta vazio ou parado no dia do
+    pareamento; por isso a lista é completada com os grupos e os contatos.
+    """
+    if not syncwa_configurado():
+        return {"ok": False, "error": "Evolution não configurada.", "conversas": []}
+    timeout = timeout if timeout is not None else _timeout()
+    inst = _evo_instance(instance)
+    chave_cache = f"whatsapp:conversas:{inst}"
+    if not atualizar:
+        guardado = _cache_ler(chave_cache)
+        if isinstance(guardado, dict) and guardado.get("conversas"):
+            return {**guardado, "cache": True}
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_chats = pool.submit(_buscar_lista, "findChats", inst, min(timeout, 20.0))
+        f_contatos = pool.submit(_buscar_lista, "findContacts", inst, min(timeout, 15.0))
+        f_grupos = pool.submit(_buscar_grupos_ao_vivo, inst, min(timeout, 10.0))
+        chats, erro_chats = f_chats.result()
+        contatos, erro_contatos = f_contatos.result()
+        grupos_vivos = f_grupos.result()
+
+    if chats is None and not contatos and not grupos_vivos:
+        return {"ok": False, "error": erro_chats or erro_contatos, "conversas": []}
+    chats = chats or []
+    contatos = contatos or []
+
+    nomes_contatos: dict[str, str] = {}
+    for item in contatos:
+        jid = _jid_conversa(item)
+        nome = _nome_informado(item)
+        if jid and nome:
+            nomes_contatos.setdefault(chave_conversa(jid), nome)
+
+    por_chave: dict[str, dict] = {}
+
+    def adicionar(jid: str, nome: str) -> None:
+        chave = chave_conversa(jid)
+        if not chave or chave in por_chave:
+            return
+        por_chave[chave] = {"jid": jid, "nome": nome, "grupo": "@g.us" in jid}
+
+    for g in grupos_vivos:
+        jid = str(g.get("jid") or "")
+        if not _conversa_aberta(jid):
             continue
+        nome = str(g.get("name") or "").strip()
+        if not nome or nome == "Sem nome":
+            nome = nomes_contatos.get(chave_conversa(jid)) or "Grupo"
+        adicionar(jid, nome[:150])
+    grupos_autoritativos = bool(por_chave)
+
+    for item in chats:
         jid = _jid_conversa(item)
         if not _conversa_aberta(jid):
             continue
-        chave = chave_conversa(jid)
-        if not chave or chave in vistos:
-            continue
-        vistos.add(chave)
         grupo = "@g.us" in jid
-        conversas.append(
-            {
-                "jid": jid,
-                "nome": _nome_conversa(item, jid, grupo),
-                "grupo": grupo,
-            }
-        )
-    conversas.sort(key=lambda c: (not c["grupo"], c["nome"].casefold()))
-    return {"ok": True, "count": len(conversas), "conversas": conversas}
+        if grupo and grupos_autoritativos:
+            continue
+        nome = _nome_informado(item) or nomes_contatos.get(chave_conversa(jid))
+        adicionar(jid, nome or _nome_conversa(item, jid, grupo))
+
+    nomes_individuais = {
+        c["nome"].casefold() for c in por_chave.values() if not c["grupo"]
+    }
+    lids: list[tuple[str, str]] = []
+    for item in contatos:
+        jid = _jid_conversa(item)
+        nome = _nome_informado(item)
+        if not nome or not _conversa_aberta(jid):
+            continue
+        tipo = str(item.get("type") or "").lower()
+        if "@g.us" in jid:
+            if not grupos_autoritativos:
+                adicionar(jid, nome)
+            continue
+        if tipo == "group_member" or item.get("isSaved") is False:
+            continue
+        if "@lid" in jid:
+            lids.append((jid, nome))
+            continue
+        adicionar(jid, nome)
+        nomes_individuais.add(nome.casefold())
+    for jid, nome in lids:
+        # O mesmo contato costuma aparecer também como LID.
+        if nome.casefold() in nomes_individuais:
+            continue
+        adicionar(jid, nome)
+        nomes_individuais.add(nome.casefold())
+
+    conversas = sorted(por_chave.values(), key=lambda c: (not c["grupo"], c["nome"].casefold()))
+    resultado = {"ok": True, "count": len(conversas), "conversas": conversas}
+    if conversas:
+        _cache_gravar(chave_cache, resultado, _CONVERSAS_CACHE_SEG)
+    return resultado
 
 
 def _post_json(url: str, payload: dict, headers: dict[str, str], timeout: float) -> tuple[int, object]:

@@ -1934,8 +1934,37 @@ def _numero_exibicao(numero: str) -> str:
     return (numero or "").strip()
 
 
+def _nomear_conversas(user: AbstractBaseUser, conversas: list[dict]) -> list[dict]:
+    """Completa nomes ausentes com os destinatários cadastrados e monta o rótulo."""
+    from .syncwa import normalizar_destino
+
+    cadastrados: dict[str, str] = {}
+    qs = Destinatario.objects.filter(ativo=True)
+    qs = qs.filter(owner__isnull=True) if eh_gestor(user) else qs.filter(owner=user)
+    for jid, nome in qs.values_list("jid", "nome"):
+        try:
+            cadastrados.setdefault(chave_conversa(normalizar_destino(jid)), nome)
+        except SyncWAError:
+            continue
+
+    saida = []
+    for c in conversas:
+        nome = c["nome"]
+        cadastrado = cadastrados.get(chave_conversa(c["jid"]))
+        if cadastrado and (nome == "Grupo" or nome.isdigit()):
+            nome = cadastrado
+        rotulo = nome
+        if not c["grupo"] and "@lid" not in c["jid"]:
+            numero = _numero_exibicao(c["jid"].split("@", 1)[0])
+            if numero and numero != nome:
+                rotulo = f"{nome} · {numero}"
+        saida.append({**c, "nome": nome, "rotulo": rotulo})
+    saida.sort(key=lambda c: (not c["grupo"], c["nome"].casefold()))
+    return saida
+
+
 def preparar_mensagem_livre(user: AbstractBaseUser | None) -> dict:
-    """Sessão do WhatsApp logado e as conversas já abertas nele."""
+    """Sessão do WhatsApp logado e as conversas, grupos e contatos dele."""
     from django.core.exceptions import ObjectDoesNotExist
 
     from .evolution_connection import EvolutionConnectionService
@@ -1966,11 +1995,16 @@ def preparar_mensagem_livre(user: AbstractBaseUser | None) -> dict:
             sessao["erro"] = MSG_SEM_INSTANCIA
             return vazio
     sessao["instance"] = inst
-    status = EvolutionConnectionService(instance_name=inst).get_status()
+    servico = EvolutionConnectionService(instance_name=inst)
+    status = dict(servico.get_status())
+    if status.get("connected") and not status.get("owner"):
+        status["owner"] = servico.get_owner()
     if not eh_gestor(user):
         gravar_status(user, status)
     sessao["connected"] = bool(status.get("connected"))
     sessao["numero"] = str(status.get("owner") or "")
+    if sessao["connected"] and not sessao["numero"] and not eh_gestor(user):
+        sessao["numero"] = user.instancia_whatsapp.numero or ""
     sessao["numero_exibicao"] = _numero_exibicao(sessao["numero"])
     if not sessao["connected"]:
         sessao["erro"] = "Conecte o WhatsApp para ver as conversas abertas."
@@ -1979,7 +2013,7 @@ def preparar_mensagem_livre(user: AbstractBaseUser | None) -> dict:
     if not lista.get("ok"):
         sessao["erro"] = str(lista.get("error") or "Não foi possível ler as conversas.")
         return vazio
-    conversas = lista.get("conversas") or []
+    conversas = _nomear_conversas(user, lista.get("conversas") or [])
     return {
         "sessao": sessao,
         "grupos": [c for c in conversas if c["grupo"]],
@@ -2076,11 +2110,18 @@ def enviar_mensagem_livre(
         (c for c in lista.get("conversas") or [] if chave_conversa(c["jid"]) == chave),
         None,
     )
+    if not conversa and lista.get("cache"):
+        lista = listar_conversas(instance=inst, atualizar=True)
+        conversa = next(
+            (c for c in lista.get("conversas") or [] if chave_conversa(c["jid"]) == chave),
+            None,
+        )
     if not conversa:
         return ResumoEnvio(
             erros=1,
             detalhes=["Essa conversa não está aberta neste WhatsApp."],
         )
+    conversa = _nomear_conversas(user, [conversa])[0]
 
     if imagem_dados:
         result = enviar_documento(
