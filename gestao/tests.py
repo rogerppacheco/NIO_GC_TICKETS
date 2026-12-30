@@ -1461,12 +1461,79 @@ class FpdChurnTests(TestCase):
         self.assertIn("Planilha1", wb.sheetnames)
         self.assertIn("BASE_PRE_FPD_ABERTO", wb.sheetnames)
         self.assertEqual(wb["Planilha1"]["A1"].value, "MÊS FATURA")
-        self.assertIn(yyyymm, str(wb["Planilha1"]["B1"].value))
+        self.assertEqual(
+            wb["Planilha1"]["B1"].value,
+            f"{yyyymm[4:6]}/{yyyymm[:4]}",
+        )
         self.assertIn("FATURAS_ABERTAS", nome)
         self.assertIn("1001", assunto_email_fpd(rel))
         html = html_email_fpd(rel)
         self.assertIn("Faixas e Quantidades", html)
         self.assertIn("APOLO", html)
+        self.assertIn(f"{yyyymm[4:6]}/{yyyymm[:4]}", html)
+
+    def test_fpd_planilha_datas_no_padrao_brasileiro(self):
+        from gestao.fpd_format import planilha_fpd
+        from openpyxl import load_workbook
+
+        lote = LoteImportacao.objects.create(tipo="fpd", arquivo_nome="datas.xlsx", ok=True)
+        rel = RelatorioFPD.objects.create(
+            lote=lote,
+            parceiro=self.pdv,
+            pdv_nome="APOLO",
+            indicador="FPD",
+            segmento="todos",
+            percentual=50,
+            total_faturas=2,
+            total_abertas=1,
+            mensagem="DATAS",
+            detalhes={
+                "meses": [
+                    {
+                        "mes": "Out/2026",
+                        "mes_yyyymm": "202610",
+                        "total": 2,
+                        "pagas": 1,
+                        "abertas": 1,
+                        "perc_aberto": 50.0,
+                        "faixas": {},
+                    }
+                ],
+                "base_colunas": [
+                    "NR_FATURA",
+                    "MES_EMISSAO",
+                    "DT_GERACAO_FATURA",
+                    "REF_VENCTO",
+                    "DT_VENC_ORIG",
+                    "DT_PAGAMENTO",
+                    "dt_ativacao_particao",
+                ],
+                "base": [
+                    {
+                        "NR_FATURA": 13357752466,
+                        "MES_EMISSAO": 202610,
+                        "DT_GERACAO_FATURA": "2026-10-05 00:00:00",
+                        "REF_VENCTO": 202610,
+                        "DT_VENC_ORIG": "2026-10-30 00:00:00",
+                        "DT_PAGAMENTO": None,
+                        "dt_ativacao_particao": "2026-10-05 00:00:00",
+                    }
+                ],
+            },
+        )
+        dados, _nome = planilha_fpd(rel)
+        wb = load_workbook(BytesIO(dados))
+        ws = wb["BASE_PRE_FPD_ABERTO"]
+        cabecalhos = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        linha = [c.value for c in next(ws.iter_rows(min_row=2, max_row=2))]
+        valores = dict(zip(cabecalhos, linha))
+        self.assertEqual(valores["MES_EMISSAO"], "10/2026")
+        self.assertEqual(valores["REF_VENCTO"], "10/2026")
+        self.assertEqual(valores["DT_GERACAO_FATURA"], "05/10/2026")
+        self.assertEqual(valores["DT_VENC_ORIG"], "30/10/2026")
+        self.assertEqual(valores["dt_ativacao_particao"], "05/10/2026")
+        self.assertIsNone(valores["DT_PAGAMENTO"])
+        self.assertEqual(wb["Planilha1"]["B1"].value, "10/2026")
 
     def test_mes_tratar_e_visao_fpd(self):
         from gestao.fpd_format import mes_tratar_yyyymm, meses_janela_yyyymm, visao_fpd
@@ -2356,6 +2423,8 @@ class GestaoViewsTests(TestCase):
             self.assertContains(r, "Meus parceiros")
         self.assertEqual(self.client.get(reverse("gestao_whatsapp")).status_code, 200)
         self.assertEqual(self.client.get(reverse("gestao_destinatarios")).status_code, 200)
+        churn = self.client.get(reverse("gestao_churn"))
+        self.assertEqual(churn.status_code, 200)
 
     def test_especialista_importa_bases(self):
         from gestao.periodo import periodo_ativo

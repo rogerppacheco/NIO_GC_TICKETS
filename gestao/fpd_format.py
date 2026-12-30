@@ -40,6 +40,20 @@ FAIXA_CORES = {
 }
 
 
+_ISO_DATA = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?$"
+)
+_COLUNAS_MES = {
+    "MES_EMISSAO",
+    "MES_EMISSÃO",
+    "REF_VENCTO",
+    "MES_VENC",
+    "MES_VENCIMENTO",
+    "MES_PGTO",
+    "MES_PAGAMENTO",
+}
+
+
 def _serializar_celula(valor: Any) -> Any:
     if valor is None:
         return None
@@ -55,6 +69,75 @@ def _serializar_celula(valor: Any) -> Any:
             return int(valor)
         return valor
     return valor
+
+
+def _nome_coluna(nome: Any) -> str:
+    return str(nome or "").strip().upper()
+
+
+def _coluna_mes(nome: Any) -> bool:
+    chave = _nome_coluna(nome)
+    return chave in _COLUNAS_MES or chave.startswith("MES_")
+
+
+def _como_datetime(valor: Any) -> datetime | None:
+    if isinstance(valor, datetime):
+        return valor.replace(tzinfo=None) if valor.tzinfo else valor
+    if isinstance(valor, date):
+        return datetime(valor.year, valor.month, valor.day)
+    if hasattr(valor, "to_pydatetime"):
+        try:
+            convertido = valor.to_pydatetime()
+        except (TypeError, ValueError, OverflowError):
+            convertido = None
+        if isinstance(convertido, datetime):
+            return convertido.replace(tzinfo=None) if convertido.tzinfo else convertido
+    texto = str(valor or "").strip()
+    match = _ISO_DATA.match(texto)
+    if not match:
+        return None
+    ano, mes, dia, hora, minuto = match.groups()
+    try:
+        return datetime(
+            int(ano),
+            int(mes),
+            int(dia),
+            int(hora or 0),
+            int(minuto or 0),
+        )
+    except ValueError:
+        return None
+
+
+def formatar_data_br(valor: Any) -> Any:
+    """Converte data ISO/datetime para dd/mm/aaaa. Mantém o valor se não for data."""
+    if valor is None or valor == "":
+        return valor
+    convertido = _como_datetime(valor)
+    if convertido is None:
+        return valor
+    if convertido.hour or convertido.minute or convertido.second:
+        return convertido.strftime("%d/%m/%Y %H:%M")
+    return convertido.strftime("%d/%m/%Y")
+
+
+def formatar_mes_br(valor: Any) -> Any:
+    """Converte AAAAMM para mm/aaaa."""
+    chave = mes_para_yyyymm(valor)
+    if len(chave) == 6 and chave.isdigit():
+        mes = int(chave[4:6])
+        if 1 <= mes <= 12:
+            return f"{chave[4:6]}/{chave[:4]}"
+    return valor
+
+
+def _celula_base_export(coluna: Any, valor: Any) -> Any:
+    base = _serializar_celula(valor)
+    if base is None:
+        return None
+    if _coluna_mes(coluna):
+        return formatar_mes_br(base)
+    return formatar_data_br(base)
 
 
 def dataframe_para_base(df: pd.DataFrame) -> list[dict]:
@@ -254,8 +337,8 @@ def _intervalo_meses(meses: list[dict]) -> str:
     if not chaves:
         return ""
     if len(chaves) == 1:
-        return chaves[0]
-    return f"{chaves[0]} a {chaves[-1]}"
+        return str(formatar_mes_br(chaves[0]))
+    return f"{formatar_mes_br(chaves[0])} a {formatar_mes_br(chaves[-1])}"
 
 
 def _tag_arquivo(nome: str) -> str:
@@ -293,7 +376,9 @@ def _tabela_resumo(rel: RelatorioFPD, mes_venc: str | None = None) -> list[list[
         meses = recorte
     else:
         meses = _meses_ordenados(rel.detalhes or {})
-    cabecalho = ["MÊS FATURA"] + [mes_para_yyyymm(m.get("mes_yyyymm") or m.get("mes")) for m in meses]
+    cabecalho = ["MÊS FATURA"] + [
+        formatar_mes_br(m.get("mes_yyyymm") or m.get("mes")) for m in meses
+    ]
     linhas = [cabecalho]
     linhas.append(["FATURA PAGA"] + [str(int(m.get("pagas") or 0)) for m in meses])
     linhas.append(["TOTAL FATURA"] + [str(int(m.get("total") or 0)) for m in meses])
@@ -361,11 +446,17 @@ def planilha_fpd(rel: RelatorioFPD, mes_venc: str | None = None) -> tuple[bytes,
     if df_base.empty:
         ws_base.append(["Sem base detalhada para este PDV."])
     else:
-        ws_base.append(list(df_base.columns))
+        colunas = list(df_base.columns)
+        ws_base.append(colunas)
         for row in df_base.itertuples(index=False, name=None):
-            ws_base.append([_serializar_celula(v) for v in row])
+            ws_base.append(
+                [_celula_base_export(coluna, valor) for coluna, valor in zip(colunas, row)]
+            )
         for cell in ws_base[1]:
             cell.font = Font(bold=True)
+        for idx, coluna in enumerate(colunas, start=1):
+            if _coluna_mes(coluna) or str(coluna).upper().startswith(("DT_", "DATA_")):
+                ws_base.column_dimensions[get_column_letter(idx)].width = 18
 
     buf = io.BytesIO()
     wb.save(buf)
