@@ -11,7 +11,7 @@
   <form method="post">
     {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
     <input type="hidden" name="action" value="enviar_todos">
-    <button class="btn btn-primary" type="submit">Enviar todos (WhatsApp)</button>
+    <button class="btn btn-primary" type="button" data-churn-enviar>Enviar todos (WhatsApp)</button>
   </form>
   {% endif %}
 </div>
@@ -73,7 +73,7 @@
           {% csrf_token %}{% include "gestao/_escopo_hidden.html" %}
           <input type="hidden" name="action" value="enviar_pdv">
           <input type="hidden" name="parceiro" value="{{ m.parceiro_id }}">
-          <button class="btn btn-secondary" type="submit">Enviar</button>
+          <button class="btn btn-secondary" type="button" data-churn-enviar>Enviar</button>
         </form>
         {% endif %}
       </div>
@@ -107,4 +107,62 @@
     </tbody>
   </table>
 </div>
+{% if pode_enviar %}
+<div class="modal-overlay" id="modal-churn-envio" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-churn-titulo" style="width:min(440px,100%)">
+    <div class="modal-h">
+      <h2 id="modal-churn-titulo">Enviar Churn</h2>
+    </div>
+    <div style="padding:1rem 1.1rem 1.15rem">
+      <p class="help" style="margin-top:0">Escolha o destino. O empresário recebe a mensagem completa, com o simulador de retorno. O grupo recebe só o operacional, sem bônus potencial.</p>
+      <div style="display:flex;flex-direction:column;gap:0.55rem;margin:1rem 0">
+        <button class="btn btn-primary" type="button" data-churn-publico="empresario">Enviar para os empresários</button>
+        <button class="btn btn-secondary" type="button" data-churn-publico="grupos">Enviar para os grupos</button>
+      </div>
+      <div style="display:flex;justify-content:flex-end">
+        <button class="btn btn-secondary" type="button" data-churn-cancelar>Cancelar</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const modal = document.getElementById("modal-churn-envio");
+  if (!modal) return;
+  let formAtual = null;
+  function fechar() {
+    modal.hidden = true;
+    document.body.classList.remove("modal-open");
+    formAtual = null;
+  }
+  document.querySelectorAll("[data-churn-enviar]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      formAtual = btn.closest("form");
+      modal.hidden = false;
+      document.body.classList.add("modal-open");
+    });
+  });
+  modal.querySelector("[data-churn-cancelar]").addEventListener("click", fechar);
+  modal.addEventListener("click", function (ev) {
+    if (ev.target === modal) fechar();
+  });
+  modal.querySelectorAll("[data-churn-publico]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!formAtual) return;
+      let input = formAtual.querySelector('input[name="publico"]');
+      if (!input) {
+        input = document.createElement("input");
+        input.type = "hidden";
+        input.name = "publico";
+        formAtual.appendChild(input);
+      }
+      input.value = btn.getAttribute("data-churn-publico");
+      const form = formAtual;
+      fechar();
+      form.submit();
+    });
+  });
+});
+</script>
+{% endif %}
 {% endblock %}

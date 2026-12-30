@@ -1838,6 +1838,100 @@ class FpdChurnTests(TestCase):
         self.assertIn("VOL", headers)
         self.assertIn("NÃO VOL", headers)
 
+    def test_churn_grupo_omite_simulador_e_empresario_mantem(self):
+        from io import BytesIO
+        from unittest.mock import patch
+
+        from openpyxl import load_workbook
+
+        from gestao.messaging.envio import (
+            destinos_churn_empresarios,
+            destinos_churn_grupos,
+            enviar_churn_pdv,
+        )
+        from gestao.models import Destinatario
+        from gestao.pipelines.churn import mensagem_churn_sem_simulador
+        from gestao.planilhas import planilha_churn
+        from tickets.models import ContatoParceiro
+
+        mensagem = (
+            "📉 *Relatório de Churn - APOLO*\n\n"
+            "🗓️ *Safra:* 12/2026 (M0)\n"
+            "   - Instalados (Gross): *169*\n"
+            "   - *Bônus potencial [164] x [R$ 150,00]:* R$ 24.600,00\n\n"
+            "💰 *Bônus potencial total:* R$ 24.600,00\n"
+            "⚠️ _Valores simulados. Elegibilidade exige adimplência e sem downgrade._"
+        )
+        limpa = mensagem_churn_sem_simulador(mensagem)
+        self.assertIn("Instalados (Gross)", limpa)
+        self.assertNotIn("Bônus potencial", limpa)
+        self.assertNotIn("Valores simulados", limpa)
+
+        HistoricoChurn.objects.create(
+            parceiro=self.pdv,
+            pdv_nome=self.pdv.nome,
+            data_analise=timezone.localdate(),
+            anomes_gross=202612,
+            gross=169,
+            churn=5,
+            taxa_churn=3,
+            remanescentes=164,
+            bonus_m10=24600,
+            mensagem=mensagem,
+        )
+        ContatoParceiro.objects.create(
+            parceiro=self.pdv,
+            nome="Dono Apolo",
+            telefone="31988887777",
+            cargo=ContatoParceiro.Cargo.EMPRESARIO,
+        )
+        Destinatario.objects.create(
+            parceiro=self.pdv,
+            nome="Grupo Apolo",
+            jid="120363grupo@g.us",
+            tipo=Destinatario.TipoDestino.GRUPO,
+            envio_churn=True,
+        )
+        Destinatario.objects.create(
+            parceiro=self.pdv,
+            nome="Especialista: Ana",
+            jid="5531999999999",
+            tipo=Destinatario.TipoDestino.INDIVIDUAL,
+            envio_churn=True,
+        )
+        self.assertEqual(
+            [d.jid for d in destinos_churn_empresarios(self.pdv)],
+            ["5531988887777"],
+        )
+        self.assertEqual(
+            [d.jid for d in destinos_churn_grupos(None, self.pdv)],
+            ["120363grupo@g.us"],
+        )
+
+        dados_grupo, _ = planilha_churn(self.pdv, incluir_bonus=False)
+        headers = [c.value for c in load_workbook(BytesIO(dados_grupo))["Resumo"][1]]
+        self.assertNotIn("Bônus potencial", headers)
+        dados_emp, _ = planilha_churn(self.pdv)
+        headers_emp = [c.value for c in load_workbook(BytesIO(dados_emp))["Resumo"][1]]
+        self.assertIn("Bônus potencial", headers_emp)
+
+        enviados = []
+
+        def _fake_enviar(**kwargs):
+            enviados.append(kwargs)
+            from gestao.messaging.envio import ResumoEnvio
+
+            return ResumoEnvio(enviados=1)
+
+        with patch("gestao.messaging.envio._enviar_com_anexo", side_effect=_fake_enviar):
+            enviar_churn_pdv(self.pdv, publico="empresario")
+            enviar_churn_pdv(self.pdv, publico="grupos")
+        self.assertEqual(len(enviados), 2)
+        self.assertIn("Bônus potencial", enviados[0]["mensagem"])
+        self.assertEqual([d.jid for d in enviados[0]["destinos"]], ["5531988887777"])
+        self.assertNotIn("Bônus potencial", enviados[1]["mensagem"])
+        self.assertEqual([d.jid for d in enviados[1]["destinos"]], ["120363grupo@g.us"])
+
     def test_resumo_capilaridade_tem_icones(self):
         from gestao.periodo import periodo_ativo
         from gestao.relatorios import resumo_geral
@@ -2164,6 +2258,21 @@ class GestaoViewsTests(TestCase):
         self.client.force_login(self.gestor)
         r = self.client.get(reverse("gestao_tarefas"))
         self.assertContains(r, "Enviar todos (WhatsApp)")
+
+    @override_settings(
+        EVOLUTION_API_URL="https://evo.test",
+        EVOLUTION_API_KEY="evo.key",
+        EVOLUTION_INSTANCE_NAME="nio_gc_tickets",
+    )
+    def test_churn_pede_destino_empresario_ou_grupo(self):
+        self.client.force_login(self.gestor)
+        r = self.client.get(reverse("gestao_churn"))
+        self.assertContains(r, "Enviar todos (WhatsApp)")
+        self.assertContains(r, "Enviar para os empresários")
+        self.assertContains(r, "Enviar para os grupos")
+        envios = self.client.get(reverse("gestao_envios"))
+        self.assertContains(envios, "Churn para empresários")
+        self.assertContains(envios, "Churn para grupos")
 
     @override_settings(
         EVOLUTION_API_URL="https://evo.test",
@@ -3146,6 +3255,82 @@ class DestinatarioEnvioTests(TestCase):
         )
         dest.refresh_from_db()
         self.assertEqual(dest.jid, "5531911112222")
+
+    def test_troca_especialista_do_parceiro_atualiza_destinatario(self):
+        from gestao.models import Destinatario
+
+        User = get_user_model()
+        antiga = User.objects.create_user(
+            "aline.old", "aline@x.com", "x", is_staff=True, first_name="Aline Antiga"
+        )
+        PerfilStaff.objects.create(
+            user=antiga, papel=PerfilStaff.Papel.ESPECIALISTA, whatsapp="4196098378"
+        )
+        nova = User.objects.create_user(
+            "samuel.novo", "samuel@x.com", "x", is_staff=True, first_name="Samuel Novo"
+        )
+        PerfilStaff.objects.create(
+            user=nova, papel=PerfilStaff.Papel.ESPECIALISTA, whatsapp="31988882895"
+        )
+        self.pdv.especialista = antiga
+        self.pdv.save(update_fields=["especialista"])
+        Destinatario.objects.create(
+            parceiro=self.pdv,
+            nome="Especialista: Aline Antiga",
+            jid="554196098378",
+            tipo=Destinatario.TipoDestino.INDIVIDUAL,
+            ativo=True,
+            envio_churn=True,
+        )
+        resposta = self.client.post(
+            reverse("parceiro_editar", args=[self.pdv.pk]),
+            {
+                "action": "salvar_parceiro",
+                "codigo_pdv": self.pdv.codigo_pdv,
+                "nome": self.pdv.nome,
+                "razao_social": "",
+                "especialista": nova.pk,
+                "ativo": "on",
+            },
+        )
+        self.assertEqual(resposta.status_code, 302)
+        dest = Destinatario.objects.get(parceiro=self.pdv, owner__isnull=True)
+        self.assertEqual(dest.nome, "Especialista: Samuel Novo")
+        self.assertEqual(dest.jid, "5531988882895")
+        self.assertTrue(dest.ativo)
+        self.assertTrue(dest.envio_churn)
+
+    def test_especialista_sem_whatsapp_desativa_destino_anterior(self):
+        from gestao.destinatarios_especialista import sincronizar_destinatarios_especialistas
+        from gestao.models import Destinatario
+
+        User = get_user_model()
+        spec = User.objects.create_user(
+            "sem.wpp", "sw@x.com", "x", is_staff=True, first_name="Sem Whats"
+        )
+        PerfilStaff.objects.create(user=spec, papel=PerfilStaff.Papel.ESPECIALISTA, whatsapp="")
+        self.pdv.especialista = spec
+        self.pdv.save(update_fields=["especialista"])
+        dest = Destinatario.objects.create(
+            parceiro=self.pdv,
+            nome="Especialista: Aline Antiga",
+            jid="554196098378",
+            tipo=Destinatario.TipoDestino.INDIVIDUAL,
+            ativo=True,
+            envio_churn=True,
+        )
+        grupo = Destinatario.objects.create(
+            parceiro=self.pdv,
+            nome="Grupo PDV",
+            jid="120363grupo@g.us",
+            tipo=Destinatario.TipoDestino.GRUPO,
+            ativo=True,
+        )
+        sincronizar_destinatarios_especialistas(Parceiro.objects.filter(pk=self.pdv.pk))
+        dest.refresh_from_db()
+        grupo.refresh_from_db()
+        self.assertFalse(dest.ativo)
+        self.assertTrue(grupo.ativo)
 
     def test_sincroniza_nao_cria_dest_do_admin_e_remove_o_existente(self):
         from gestao.models import Destinatario

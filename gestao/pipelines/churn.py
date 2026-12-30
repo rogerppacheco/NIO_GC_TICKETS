@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Any
 
@@ -34,6 +35,20 @@ def _to_bool_mei(valor) -> bool:
 
 def formatar_moeda(valor) -> str:
     return f"R$ {float(valor or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+_LINHAS_SIMULADOR_CHURN = re.compile(
+    r"(?im)^[ \t]*(?:-[ \t]*)?\*?B[oô]nus potencial.*$"
+    r"|^[ \t]*💰[ \t]*\*?B[oô]nus potencial total:.*$"
+    r"|^[ \t]*⚠️[ \t]*_?Valores simulados\..*$"
+)
+
+
+def mensagem_churn_sem_simulador(mensagem: str) -> str:
+    """Remove o simulador de retorno financeiro. Grupos recebem só o operacional."""
+    texto = _LINHAS_SIMULADOR_CHURN.sub("", mensagem or "")
+    texto = re.sub(r"\n{3,}", "\n\n", texto)
+    return texto.strip()
 
 
 def _serializar_celula(valor: Any) -> Any:

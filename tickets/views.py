@@ -1606,6 +1606,13 @@ def parceiro_form(request: HttpRequest, pk: int | None = None) -> HttpResponse:
                 if not eh_gestor(request.user):
                     parceiro.especialista = request.user
                 parceiro.save()
+                from gestao.destinatarios_especialista import (
+                    sincronizar_destinatarios_especialistas,
+                )
+
+                sincronizar_destinatarios_especialistas(
+                    Parceiro.objects.filter(pk=parceiro.pk)
+                )
                 if parceiro.usuario_id:
                     update_fields = []
                     if parceiro.usuario.is_active != parceiro.ativo:
@@ -1957,6 +1964,14 @@ def especialista_form(request: HttpRequest, pk: int | None = None) -> HttpRespon
             from gestao.parceiros import associar_parceiros_ao_especialista
 
             pdvs = associar_parceiros_ao_especialista(user)
+            if pdvs:
+                from gestao.destinatarios_especialista import (
+                    sincronizar_destinatarios_especialistas,
+                )
+
+                sincronizar_destinatarios_especialistas(
+                    Parceiro.objects.filter(especialista=user, nome__in=pdvs)
+                )
             if eh_gestor(user):
                 messages.success(
                     request,

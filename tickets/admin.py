@@ -50,6 +50,12 @@ class ParceiroAdmin(admin.ModelAdmin):
     search_fields = ("codigo_pdv", "nome", "razao_social")
     inlines = [ContatoParceiroInline, ParceiroPracaInline]
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        from gestao.destinatarios_especialista import sincronizar_destinatarios_especialistas
+
+        sincronizar_destinatarios_especialistas(Parceiro.objects.filter(pk=obj.pk))
+
 
 @admin.register(BkoCompetencia)
 class BkoCompetenciaAdmin(admin.ModelAdmin):

@@ -518,6 +518,12 @@ def associar_parceiros_ao_especialista(user) -> list[str]:
         p.especialista = user
         p.save(update_fields=["especialista"])
         movidos.append(p.nome)
+    if movidos:
+        from .destinatarios_especialista import sincronizar_destinatarios_especialistas
+
+        sincronizar_destinatarios_especialistas(
+            Parceiro.objects.filter(nome__in=movidos, especialista=user)
+        )
     return movidos
 
 
@@ -539,6 +545,12 @@ def _preencher_especialista_vazio(
         p.especialista = user
         p.save(update_fields=["especialista"])
         preenchidos.append(p.nome)
+    if preenchidos:
+        from .destinatarios_especialista import sincronizar_destinatarios_especialistas
+
+        sincronizar_destinatarios_especialistas(
+            Parceiro.objects.filter(nome__in=preenchidos)
+        )
     return preenchidos, especialistas_novos
 
 
@@ -571,6 +583,12 @@ def sincronizar_parceiros_osab(nomes: list[str] | None = None) -> dict:
         VendaOSAB.objects.filter(parceiro__isnull=True, pdv_nome__iexact=nome).update(
             parceiro_id=parceiro.id
         )
+        if user:
+            from .destinatarios_especialista import sincronizar_destinatarios_especialistas
+
+            sincronizar_destinatarios_especialistas(
+                Parceiro.objects.filter(pk=parceiro.pk)
+            )
     sap_atualizados, sap_colisoes = _atualizar_placeholders_sap(usados)
     esp_preenchidos, esp_novos_existentes = _preencher_especialista_vazio(
         gcs, cache_esp, gerencias

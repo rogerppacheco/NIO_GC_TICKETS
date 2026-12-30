@@ -49,6 +49,18 @@ def nome_destinatario_especialista(user) -> str:
     return f"{PREFIXO_NOME}{nome}"[:150]
 
 
+def _desativar_destinos_especialista(pdv) -> bool:
+    """Tira da lista o WhatsApp do especialista anterior, sem mexer em grupos ou contatos manuais."""
+    atualizados = Destinatario.objects.filter(
+        parceiro=pdv,
+        owner__isnull=True,
+        tipo=Destinatario.TipoDestino.INDIVIDUAL,
+        nome__startswith=PREFIXO_NOME,
+        ativo=True,
+    ).update(ativo=False)
+    return bool(atualizados)
+
+
 def sincronizar_destinatarios_especialistas(parceiros=None) -> dict:
     """Cria/atualiza destinatário individual com o WhatsApp do especialista de cada PDV."""
     qs = parceiros if parceiros is not None else Parceiro.objects.filter(ativo=True)
@@ -63,6 +75,8 @@ def sincronizar_destinatarios_especialistas(parceiros=None) -> dict:
         spec = pdv.especialista
         if not spec:
             sem_especialista.append(pdv.nome)
+            if _desativar_destinos_especialista(pdv):
+                atualizados.append(pdv.nome)
             continue
         perfil = getattr(spec, "perfil_staff", None)
         if perfil and perfil.papel == PerfilStaff.Papel.GESTOR:
@@ -81,6 +95,8 @@ def sincronizar_destinatarios_especialistas(parceiros=None) -> dict:
         jid = jid_individual(getattr(perfil, "whatsapp", "") or "")
         if not jid:
             sem_whatsapp.append(pdv.nome)
+            if _desativar_destinos_especialista(pdv):
+                atualizados.append(pdv.nome)
             continue
         nome = nome_destinatario_especialista(spec)
         existente = (

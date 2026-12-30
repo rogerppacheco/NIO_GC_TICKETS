@@ -798,7 +798,53 @@ def enviar_fpd_pdv(
     return resumo
 
 
-def enviar_churn_pdv(parceiro: Parceiro, user: AbstractBaseUser | None = None) -> ResumoEnvio:
+PUBLICO_CHURN_EMPRESARIO = "empresario"
+PUBLICO_CHURN_GRUPOS = "grupos"
+
+
+def destinos_churn_empresarios(parceiro: Parceiro) -> list[DestinoEnvio]:
+    """WhatsApp dos empresários ativos do PDV."""
+    from ..destinatarios_especialista import jid_individual
+
+    destinos: list[DestinoEnvio] = []
+    vistos: set[str] = set()
+    for contato in parceiro.contatos.filter(ativo=True):
+        if not contato.eh_empresario() or not (contato.telefone or "").strip():
+            continue
+        jid = jid_individual(contato.telefone)
+        if not jid or jid in vistos:
+            continue
+        vistos.add(jid)
+        destinos.append(
+            DestinoEnvio(
+                jid=jid,
+                nome=(contato.nome or "Empresário").strip(),
+                parceiro=parceiro,
+            )
+        )
+    return destinos
+
+
+def destinos_churn_grupos(
+    user: AbstractBaseUser | None, parceiro: Parceiro
+) -> list[DestinoEnvio]:
+    """Somente grupos marcados para Churn nos destinatários."""
+    return destinos_para_envio(user, "envio_churn", parceiro, somente_grupos=True)
+
+
+def enviar_churn_pdv(
+    parceiro: Parceiro,
+    user: AbstractBaseUser | None = None,
+    publico: str = "",
+) -> ResumoEnvio:
+    from ..pipelines.churn import mensagem_churn_sem_simulador
+
+    publico = (publico or "").strip().lower()
+    if publico not in {PUBLICO_CHURN_EMPRESARIO, PUBLICO_CHURN_GRUPOS}:
+        return ResumoEnvio(
+            erros=1,
+            detalhes=["Escolha enviar o Churn para os empresários ou para os grupos."],
+        )
     row = (
         HistoricoChurn.objects.filter(parceiro=parceiro)
         .exclude(mensagem="")
@@ -807,11 +853,21 @@ def enviar_churn_pdv(parceiro: Parceiro, user: AbstractBaseUser | None = None) -
     )
     if not row or not row.mensagem.strip():
         return ResumoEnvio(ignorados=1, detalhes=[f"{parceiro.nome}: sem relatório Churn."])
-    destinos = destinos_para_envio(user, "envio_churn", parceiro)
-    arquivo_bytes, nome_arquivo = planilha_churn(parceiro)
+    para_grupos = publico == PUBLICO_CHURN_GRUPOS
+    if para_grupos:
+        destinos = destinos_churn_grupos(user, parceiro)
+        mensagem = mensagem_churn_sem_simulador(row.mensagem)
+        vazio = f"{parceiro.nome}: sem grupo de Churn nos destinatários."
+    else:
+        destinos = destinos_churn_empresarios(parceiro)
+        mensagem = row.mensagem
+        vazio = f"{parceiro.nome}: sem WhatsApp de empresário cadastrado."
+    if not destinos:
+        return ResumoEnvio(ignorados=1, detalhes=[vazio])
+    arquivo_bytes, nome_arquivo = planilha_churn(parceiro, incluir_bonus=not para_grupos)
     return _enviar_com_anexo(
         tipo=EnvioWhatsApp.Tipo.CHURN,
-        mensagem=row.mensagem,
+        mensagem=mensagem,
         caption=f"📁 *Churn* — {parceiro.nome} (resumo mês a mês + base VOL/NÃO VOL)",
         destinos=destinos,
         parceiro=parceiro,

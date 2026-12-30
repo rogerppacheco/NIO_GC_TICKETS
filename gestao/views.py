@@ -470,6 +470,13 @@ def _msg_cadastro_osab(cad: dict) -> str:
     return "Parceiros da OSAB: " + "; ".join(partes) + "." + extra
 
 
+def _publico_churn(request) -> str:
+    valor = (request.POST.get("publico") or "").strip().lower()
+    if valor in {"empresario", "grupos"}:
+        return valor
+    return ""
+
+
 def _enviar_todos_pdv(request, enviar_fn, parceiros, titulo: str) -> None:
     from gestao.messaging.envio import ResumoEnvio
 
@@ -1876,10 +1883,18 @@ def churn_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST" and request.POST.get("action") == "gross":
         return gross_salvar(request)
     if request.method == "POST" and request.POST.get("action") == "enviar_pdv" and _pode_enviar(request):
+        publico = _publico_churn(request)
+        if not publico:
+            messages.error(request, "Escolha se o Churn vai para os empresários ou para os grupos.")
+            return _voltar(request, "gestao_churn")
         parceiro = get_object_or_404(_parceiros(request), pk=request.POST.get("parceiro"))
-        _flash_resumo(request, "Churn", enviar_churn_pdv(parceiro, request.user))
+        _flash_resumo(request, "Churn", enviar_churn_pdv(parceiro, request.user, publico=publico))
         return _voltar(request, "gestao_churn")
     if request.method == "POST" and request.POST.get("action") == "enviar_todos" and _pode_enviar(request):
+        publico = _publico_churn(request)
+        if not publico:
+            messages.error(request, "Escolha se o Churn vai para os empresários ou para os grupos.")
+            return _voltar(request, "gestao_churn")
         ids = (
             HistoricoChurn.objects.filter(parceiro__in=_parceiros(request))
             .exclude(mensagem="")
@@ -1888,7 +1903,7 @@ def churn_view(request: HttpRequest) -> HttpResponse:
         )
         _enviar_todos_pdv(
             request,
-            enviar_churn_pdv,
+            lambda parceiro, user: enviar_churn_pdv(parceiro, user, publico=publico),
             _parceiros(request).filter(id__in=ids),
             "Churn (todos)",
         )
@@ -2924,10 +2939,17 @@ def envios_view(request: HttpRequest) -> HttpResponse:
                 _flash_resumo(request, "FPD", enviar_fpd_pdv(parceiro, request.user))
             return _voltar(request, "gestao_envios")
         if action == "churn":
+            publico = _publico_churn(request)
             if not parceiro:
                 messages.error(request, "Escolha o PDV para enviar Churn.")
+            elif not publico:
+                messages.error(request, "Escolha se o Churn vai para os empresários ou para os grupos.")
             else:
-                _flash_resumo(request, "Churn", enviar_churn_pdv(parceiro, request.user))
+                _flash_resumo(
+                    request,
+                    "Churn",
+                    enviar_churn_pdv(parceiro, request.user, publico=publico),
+                )
             return _voltar(request, "gestao_envios")
         if action == "comissionamento":
             if not parceiro:

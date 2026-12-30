@@ -179,7 +179,7 @@ def _detalhes_churn_do_arquivo_lote(parceiro: Parceiro, data_analise=None) -> li
     )
 
 
-def planilha_churn(parceiro: Parceiro) -> tuple[bytes, str]:
+def planilha_churn(parceiro: Parceiro, *, incluir_bonus: bool = True) -> tuple[bytes, str]:
     """Excel de churn do PDV: Resumo mês a mês (VOL/NÃO VOL, M3/M6) + Base detalhada."""
     from .periodo import label_anomes, rotulo_mx
 
@@ -191,41 +191,41 @@ def planilha_churn(parceiro: Parceiro) -> tuple[bytes, str]:
     rows_resumo = []
     for h in historicos:
         nao_vol = max(0, int(h.churn or 0) - int(h.churn_vol or 0))
-        rows_resumo.append(
-            {
-                "PDV": h.pdv_nome,
-                "Safra": h.anomes_gross,
-                "Safra rótulo": label_anomes(h.anomes_gross),
-                "Marcação": rotulo_mx(h.anomes_gross, h.data_analise),
-                "Gross": h.gross,
-                "Churn": h.churn,
-                "Taxa %": round(float(h.taxa_churn or 0), 2),
-                "VOL": h.churn_vol,
-                "NÃO VOL": nao_vol,
-                "Taxa VOL %": round(float(h.taxa_churn_vol or 0), 2),
-                "Remanescentes": h.remanescentes,
-                "Bônus potencial": h.bonus_m10,
-            }
-        )
+        linha = {
+            "PDV": h.pdv_nome,
+            "Safra": h.anomes_gross,
+            "Safra rótulo": label_anomes(h.anomes_gross),
+            "Marcação": rotulo_mx(h.anomes_gross, h.data_analise),
+            "Gross": h.gross,
+            "Churn": h.churn,
+            "Taxa %": round(float(h.taxa_churn or 0), 2),
+            "VOL": h.churn_vol,
+            "NÃO VOL": nao_vol,
+            "Taxa VOL %": round(float(h.taxa_churn_vol or 0), 2),
+            "Remanescentes": h.remanescentes,
+        }
+        if incluir_bonus:
+            linha["Bônus potencial"] = h.bonus_m10
+        rows_resumo.append(linha)
+    colunas_resumo = [
+        "PDV",
+        "Safra",
+        "Safra rótulo",
+        "Marcação",
+        "Gross",
+        "Churn",
+        "Taxa %",
+        "VOL",
+        "NÃO VOL",
+        "Taxa VOL %",
+        "Remanescentes",
+    ]
+    if incluir_bonus:
+        colunas_resumo.append("Bônus potencial")
     df_resumo = (
         pd.DataFrame(rows_resumo)
         if rows_resumo
-        else pd.DataFrame(
-            columns=[
-                "PDV",
-                "Safra",
-                "Safra rótulo",
-                "Marcação",
-                "Gross",
-                "Churn",
-                "Taxa %",
-                "VOL",
-                "NÃO VOL",
-                "Taxa VOL %",
-                "Remanescentes",
-                "Bônus potencial",
-            ]
-        )
+        else pd.DataFrame(columns=colunas_resumo)
     )
 
     detalhes: list[dict] = []
