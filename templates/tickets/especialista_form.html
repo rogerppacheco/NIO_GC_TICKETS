@@ -71,7 +71,7 @@
           <h3 style="font-size: 1.05rem; margin: 0 0 0.25rem; color: var(--ink); display: flex; align-items: center; gap: 0.4rem;">
             🏖️ Ausência e cobertura
           </h3>
-          <p class="help" style="margin: 0 0 0.8rem;">Marque quando o especialista estiver fora (férias, day off…). Ele continua sendo o especialista dos PDVs; os tickets passam a aparecer também na fila de quem for escolhido para cobrir.</p>
+          <p class="help" style="margin: 0 0 0.8rem;">Marque quando o especialista estiver fora (férias, day off…). Ele continua sendo o especialista dos PDVs. Cada parceiro pode ir para um especialista diferente; o padrão vale só para quem ficar sem escolha própria.</p>
         </div>
 
         <div class="full {% if form.ausente.errors %}has-error{% endif %}">
@@ -84,8 +84,39 @@
             <div class="{% if form.cobertura.errors %}has-error{% endif %}" style="grid-column: 1 / -1;">
               <label for="{{ form.cobertura.id_for_label }}">{{ form.cobertura.label }}</label>
               {{ form.cobertura }}
+              {% if form.cobertura.help_text %}<div class="help">{{ form.cobertura.help_text }}</div>{% endif %}
               {% if form.cobertura.errors %}<div class="help" style="color:var(--danger)">{{ form.cobertura.errors|striptags }}</div>{% endif %}
             </div>
+            {% if form.non_field_errors %}
+            <div class="has-error" style="grid-column: 1 / -1;">
+              <div class="help" style="color:var(--danger)">{{ form.non_field_errors|striptags }}</div>
+            </div>
+            {% endif %}
+            {% if linhas_cobertura %}
+            <div style="grid-column: 1 / -1;">
+              <div style="display:flex;justify-content:space-between;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-bottom:0.45rem;">
+                <label style="margin:0">Especialista de cada parceiro</label>
+                <button type="button" class="btn btn-secondary btn-sm" id="aplicar-cobertura-padrao">Aplicar o padrão a todos</button>
+              </div>
+              <div class="help" style="margin-bottom:0.55rem;">Os tickets de cada PDV aparecem na fila do especialista escolhido. O cadastro do parceiro continua com este especialista.</div>
+              <div style="display:grid;gap:0.55rem;">
+                {% for linha in linhas_cobertura %}
+                <div style="display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:0.55rem;align-items:center;">
+                  <div>
+                    <strong>{{ linha.parceiro.nome }}</strong>
+                    <div class="help mono">{{ linha.parceiro.codigo_pdv }}{% if not linha.parceiro.ativo %} · inativo{% endif %}</div>
+                  </div>
+                  <select class="fila-pick cobertura-parceiro" name="cobertura_parceiro_{{ linha.parceiro.pk }}" data-parceiro="{{ linha.parceiro.pk }}">
+                    <option value="">Usar o padrão</option>
+                    {% for candidato in form.cobertura.field.queryset %}
+                      <option value="{{ candidato.pk }}" {% if linha.cobertura_id == candidato.pk %}selected{% endif %}>{{ candidato.get_full_name|default:candidato.username }} · {{ candidato.perfil_staff.get_papel_display }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+            {% endif %}
             <div>
               <label for="{{ form.ausencia_motivo.id_for_label }}">{{ form.ausencia_motivo.label }}</label>
               {{ form.ausencia_motivo }}
@@ -215,6 +246,17 @@
   if (chkAusente) {
     chkAusente.addEventListener('change', updateAusencia);
     updateAusencia();
+  }
+
+  const btnPadrao = document.getElementById('aplicar-cobertura-padrao');
+  const selPadrao = document.getElementById('id_cobertura');
+  if (btnPadrao && selPadrao) {
+    btnPadrao.addEventListener('click', function() {
+      const valor = selPadrao.value;
+      document.querySelectorAll('.cobertura-parceiro').forEach(function(sel) {
+        sel.value = valor;
+      });
+    });
   }
 })();
 </script>

@@ -5,12 +5,12 @@ from functools import wraps
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ObjectDoesNotExist
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 
-from .models import Parceiro, PerfilStaff, Ticket
+from .models import CoberturaParceiro, Parceiro, PerfilStaff, Ticket
 
 
 def perfil_de(user):
@@ -74,34 +74,71 @@ def qs_especialistas():
     return qs_equipe().filter(perfil_staff__papel=PerfilStaff.Papel.ESPECIALISTA)
 
 
+def _perfis_ausencia_vigente():
+    hoje = timezone.localdate()
+    return PerfilStaff.objects.filter(ausente=True).filter(
+        Q(ausente_ate__isnull=True) | Q(ausente_ate__gte=hoje)
+    )
+
+
+def _regras_cobertura_vigentes():
+    """Regras por PDV cujo parceiro ainda pertence ao especialista ausente."""
+    return CoberturaParceiro.objects.filter(
+        perfil__in=_perfis_ausencia_vigente(),
+        parceiro__especialista_id=F("perfil__user_id"),
+    )
+
+
+def ids_parceiros_cobertos_por(user):
+    """IDs dos PDVs que `user` cobre hoje, por regra do parceiro ou pelo padrão."""
+    if not getattr(user, "is_authenticated", False):
+        return Parceiro.objects.none().values("id")
+    regras = _regras_cobertura_vigentes()
+    explicitos = regras.filter(cobertura=user).values("parceiro_id")
+    com_regra = regras.values("parceiro_id")
+    padrao = _perfis_ausencia_vigente().filter(cobertura=user).values("user_id")
+    fallback = (
+        Parceiro.objects.filter(especialista_id__in=padrao)
+        .exclude(pk__in=com_regra)
+        .values("id")
+    )
+    return Parceiro.objects.filter(Q(pk__in=explicitos) | Q(pk__in=fallback)).values("id")
+
+
 def especialistas_cobertos_por(user):
-    """IDs (subquery) dos especialistas ausentes que `user` está cobrindo hoje."""
+    """IDs (subquery) dos especialistas ausentes de quem `user` cobre algum PDV hoje."""
     if not getattr(user, "is_authenticated", False):
         return PerfilStaff.objects.none().values("user_id")
-    hoje = timezone.localdate()
     return (
-        PerfilStaff.objects.filter(ausente=True, cobertura=user)
-        .filter(Q(ausente_ate__isnull=True) | Q(ausente_ate__gte=hoje))
-        .values("user_id")
+        Parceiro.objects.filter(pk__in=ids_parceiros_cobertos_por(user))
+        .exclude(especialista_id=None)
+        .values("especialista_id")
     )
 
 
 def q_carteira(user, campo: str = "especialista") -> Q:
-    """Carteira do usuário: os próprios PDVs + os de quem ele está cobrindo.
+    """Carteira do usuário: os próprios PDVs + os PDVs que ele está cobrindo.
 
     `campo` é o caminho até o usuário especialista (ex.: "parceiro__especialista").
+    A cobertura pode ser só de parte da carteira do colega ausente.
     """
-    return Q(**{campo: user}) | Q(**{f"{campo}__in": especialistas_cobertos_por(user)})
+    proprio = Q(**{campo: user})
+    cobertos = ids_parceiros_cobertos_por(user)
+    if campo == "especialista":
+        return proprio | Q(pk__in=cobertos)
+    if campo.endswith("__especialista"):
+        caminho = campo[: -len("__especialista")]
+        return proprio | Q(**{f"{caminho}__in": cobertos})
+    return proprio | Q(**{f"{campo}__in": especialistas_cobertos_por(user)})
 
 
 def coberturas_ativas(user):
     """Perfis de quem `user` cobre hoje (para avisos na tela)."""
     if not getattr(user, "is_authenticated", False):
         return PerfilStaff.objects.none()
-    hoje = timezone.localdate()
     return (
-        PerfilStaff.objects.filter(ausente=True, cobertura=user)
-        .filter(Q(ausente_ate__isnull=True) | Q(ausente_ate__gte=hoje))
+        _perfis_ausencia_vigente()
+        .filter(user_id__in=especialistas_cobertos_por(user))
         .select_related("user")
         .order_by("user__first_name", "user__username")
     )

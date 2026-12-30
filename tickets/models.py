@@ -976,7 +976,10 @@ class PerfilStaff(models.Model):
         on_delete=models.SET_NULL,
         related_name="perfis_cobertos",
         verbose_name="Quem cobre",
-        help_text="Especialista que verá os tickets dos PDVs deste especialista na própria fila.",
+        help_text=(
+            "Especialista padrão da cobertura. PDVs com especialista próprio "
+            "usam a regra cadastrada em cada parceiro."
+        ),
     )
 
     class Meta:
@@ -988,12 +991,34 @@ class PerfilStaff(models.Model):
 
     def ausencia_vigente(self, hoje=None) -> bool:
         """Ausente, com cobertor definido e dentro do período informado (se houver)."""
-        if not self.ausente or not self.cobertura_id:
+        if not self.ausente:
+            return False
+        if not self.cobertura_id and not self.coberturas_parceiro.exists():
             return False
         if self.ausente_ate is None:
             return True
         hoje = hoje or timezone.localdate()
         return self.ausente_ate >= hoje
+
+    def resumo_cobertura(self) -> str:
+        """Nomes de quem cobre, sem repetir, para a lista de especialistas."""
+        nomes = []
+        vistos = set()
+        regras = sorted(
+            self.coberturas_parceiro.all(),
+            key=lambda regra: (
+                (regra.cobertura.get_full_name() or regra.cobertura.username).lower(),
+                regra.cobertura_id,
+            ),
+        )
+        for regra in regras:
+            if regra.cobertura_id in vistos:
+                continue
+            vistos.add(regra.cobertura_id)
+            nomes.append(regra.cobertura.get_full_name() or regra.cobertura.username)
+        if self.cobertura_id and self.cobertura_id not in vistos:
+            nomes.append(self.cobertura.get_full_name() or self.cobertura.username)
+        return ", ".join(nomes)
 
     def obter_destino_mascara(self) -> dict:
         """Retorna dicionário com os dados do destino configurado para envio de máscaras."""
@@ -1046,6 +1071,39 @@ class PerfilStaff(models.Model):
             "rotulo": f"Especialista {nome} ({jid})" if jid else f"Especialista {nome} (sem WhatsApp)",
             "configurado": bool(jid),
         }
+
+
+class CoberturaParceiro(models.Model):
+    """Especialista que cobre um PDV enquanto o responsável estiver ausente."""
+
+    perfil = models.ForeignKey(
+        PerfilStaff,
+        on_delete=models.CASCADE,
+        related_name="coberturas_parceiro",
+    )
+    parceiro = models.ForeignKey(
+        Parceiro,
+        on_delete=models.CASCADE,
+        related_name="coberturas_ausencia",
+    )
+    cobertura = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="parceiros_em_cobertura",
+    )
+
+    class Meta:
+        verbose_name = "Cobertura de parceiro"
+        verbose_name_plural = "Coberturas de parceiro"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["perfil", "parceiro"],
+                name="uniq_cobertura_perfil_parceiro",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.parceiro_id} → {self.cobertura_id}"
 
 
 class ContaAcesso(models.Model):

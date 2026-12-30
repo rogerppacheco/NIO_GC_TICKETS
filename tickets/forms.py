@@ -11,6 +11,7 @@ from gestao.models import Destinatario
 from .demanda_campos import LABELS_SIMPLES, LABELS_POR_TIPO, campos_resposta, montar_texto_retorno, schema_tipo
 from .models import (
     Anexo,
+    CoberturaParceiro,
     ContatoParceiro,
     Mascara,
     Mensagem,
@@ -214,10 +215,11 @@ class EspecialistaForm(forms.Form):
         widget=forms.DateInput(attrs={"type": "date", "id": "id_ausente_ate"}, format="%Y-%m-%d"),
     )
     cobertura = forms.ModelChoiceField(
-        label="Quem vai cobrir",
+        label="Quem vai cobrir (padrão)",
         queryset=get_user_model().objects.none(),
         required=False,
         empty_label="Selecione quem vai cobrir…",
+        help_text="Vale para os PDVs que ficarem sem um especialista próprio na lista abaixo.",
         widget=forms.Select(attrs={"class": "fila-pick", "id": "id_cobertura"}),
     )
     tipo_destino_mascara = forms.ChoiceField(
@@ -328,8 +330,15 @@ class EspecialistaForm(forms.Form):
         if papel == PerfilStaff.Papel.GERENCIA and not (cleaned.get("gerencia") or "").strip():
             self.add_error("gerencia", "Informe a gerência deste perfil.")
         if cleaned.get("ausente"):
-            if not cleaned.get("cobertura"):
-                self.add_error("cobertura", "Escolha quem vai cobrir enquanto este especialista estiver ausente.")
+            mapa, erros = self._coberturas_por_parceiro(cleaned.get("cobertura"))
+            cleaned["coberturas_parceiros"] = mapa
+            for erro in erros:
+                self.add_error(None, erro)
+            if not cleaned.get("cobertura") and not mapa:
+                self.add_error(
+                    "cobertura",
+                    "Escolha quem vai cobrir, no padrão ou em cada parceiro.",
+                )
             ate = cleaned.get("ausente_ate")
             if ate and ate < timezone.localdate():
                 self.add_error("ausente_ate", "A data final da ausência já passou.")
@@ -406,6 +415,7 @@ class EspecialistaForm(forms.Form):
             },
         )
         user.perfil_staff = perfil
+        self._salvar_coberturas_parceiros(perfil, ausente, dados)
         if papel == PerfilStaff.Papel.ESPECIALISTA:
             from gestao.destinatarios_especialista import sincronizar_destinatarios_especialistas
 
@@ -413,6 +423,67 @@ class EspecialistaForm(forms.Form):
                 Parceiro.objects.filter(especialista=user)
             )
         return user
+
+    def _parceiros_da_cobertura(self):
+        if not self.instance:
+            return Parceiro.objects.none()
+        return Parceiro.objects.filter(especialista=self.instance).order_by("nome")
+
+    def _candidatos_cobertura(self):
+        User = get_user_model()
+        qs = User.objects.filter(is_active=True, perfil_staff__isnull=False)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        return qs
+
+    def _coberturas_por_parceiro(self, padrao):
+        """Lê o especialista de cada PDV. Sem escolha no PDV, usa o padrão."""
+        mapa = {}
+        erros = []
+        candidatos = {u.pk: u for u in self._candidatos_cobertura()}
+        for parceiro in self._parceiros_da_cobertura():
+            bruto = (self.data.get(f"cobertura_parceiro_{parceiro.pk}") or "").strip()
+            escolhido = None
+            if bruto:
+                try:
+                    escolhido = candidatos.get(int(bruto))
+                except (TypeError, ValueError):
+                    escolhido = None
+                if escolhido is None:
+                    erros.append(
+                        f"Escolha um especialista válido para cobrir {parceiro.nome}."
+                    )
+                    continue
+            elif padrao is not None:
+                escolhido = padrao
+            if escolhido is None:
+                erros.append(f"Escolha quem vai cobrir {parceiro.nome}.")
+                continue
+            mapa[parceiro.pk] = escolhido
+        return mapa, erros
+
+    def _salvar_coberturas_parceiros(self, perfil, ausente, dados):
+        if not ausente:
+            CoberturaParceiro.objects.filter(perfil=perfil).delete()
+            return
+        mapa = dados.get("coberturas_parceiros") or {}
+        if not mapa and dados.get("cobertura"):
+            mapa = {
+                parceiro.pk: dados["cobertura"]
+                for parceiro in self._parceiros_da_cobertura()
+            }
+        vistos = []
+        for parceiro_id, cobertura in mapa.items():
+            CoberturaParceiro.objects.update_or_create(
+                perfil=perfil,
+                parceiro_id=parceiro_id,
+                defaults={"cobertura": cobertura},
+            )
+            vistos.append(parceiro_id)
+        CoberturaParceiro.objects.filter(perfil=perfil).exclude(parceiro_id__in=vistos).delete()
+        if not perfil.cobertura_id and mapa:
+            perfil.cobertura = next(iter(mapa.values()))
+            perfil.save(update_fields=["cobertura"])
 
 
 class StaffPerfilForm(forms.Form):

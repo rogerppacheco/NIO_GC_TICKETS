@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from .acesso import tickets_visiveis
 from .forms import EspecialistaForm
-from .models import Parceiro, PerfilStaff, Ticket, TipoDemanda
+from .models import CoberturaParceiro, Parceiro, PerfilStaff, Ticket, TipoDemanda
 from .tests import STORAGES_TESTE
 
 
@@ -196,3 +196,77 @@ class AusenciaCoberturaTests(TestCase):
         self.assertFalse(perfil.ausente)
         self.assertIsNone(perfil.cobertura_id)
         self.assertEqual(perfil.ausencia_motivo, "")
+        self.assertFalse(CoberturaParceiro.objects.filter(perfil=perfil).exists())
+
+    def test_admin_divide_cobertura_entre_parceiros(self):
+        pdv_ana_2 = Parceiro.objects.create(
+            codigo_pdv="B4", nome="PDV Ana 2", especialista=self.ana
+        )
+        t_ana_2 = Ticket.objects.create(
+            parceiro=pdv_ana_2, tipo=TipoDemanda.RESET_SENHA, tt="TA2"
+        )
+        self.client.force_login(self.admin)
+        r = self.client.post(
+            reverse("especialista_editar", args=[self.ana.pk]),
+            {
+                "first_name": "Ana",
+                "username": "ana_aus",
+                "is_active": "on",
+                "papel": PerfilStaff.Papel.ESPECIALISTA,
+                "fte": "1.00",
+                "tipo_destino_mascara": PerfilStaff.TipoDestinoMascara.PROPRIO,
+                "ausente": "on",
+                "ausencia_motivo": PerfilStaff.MotivoAusencia.FERIAS,
+                f"cobertura_parceiro_{self.pdv_ana.pk}": self.bruno.pk,
+                f"cobertura_parceiro_{pdv_ana_2.pk}": self.carla.pk,
+            },
+        )
+        self.assertEqual(r.status_code, 302)
+        perfil = PerfilStaff.objects.get(user=self.ana)
+        self.assertTrue(perfil.ausencia_vigente())
+        self.assertEqual(
+            CoberturaParceiro.objects.get(perfil=perfil, parceiro=self.pdv_ana).cobertura_id,
+            self.bruno.pk,
+        )
+        self.assertEqual(
+            CoberturaParceiro.objects.get(perfil=perfil, parceiro=pdv_ana_2).cobertura_id,
+            self.carla.pk,
+        )
+        self.pdv_ana.refresh_from_db()
+        pdv_ana_2.refresh_from_db()
+        self.assertEqual(self.pdv_ana.especialista_id, self.ana.pk)
+        self.assertEqual(pdv_ana_2.especialista_id, self.ana.pk)
+
+        self.client.force_login(self.bruno)
+        fila_bruno = self.client.get(reverse("fila"))
+        self.assertEqual(
+            self._protocolos(fila_bruno),
+            {self.t_ana.protocolo, self.t_bruno.protocolo},
+        )
+        self.assertNotIn(t_ana_2.protocolo, self._protocolos(fila_bruno))
+        self.assertContains(fila_bruno, "Cobertura · Ana")
+
+        self.client.force_login(self.carla)
+        fila_carla = self.client.get(reverse("fila"))
+        self.assertEqual(
+            self._protocolos(fila_carla),
+            {t_ana_2.protocolo, self.t_carla.protocolo},
+        )
+        self.assertNotIn(self.t_ana.protocolo, self._protocolos(fila_carla))
+
+        self.client.force_login(self.admin)
+        lista = self.client.get(reverse("especialistas"))
+        self.assertContains(lista, "Cobertura: Bruno, Carla")
+
+    def test_form_exige_cobertura_de_cada_parceiro_sem_padrao(self):
+        form = EspecialistaForm(
+            {
+                "first_name": "Ana",
+                "username": "ana_aus",
+                "papel": PerfilStaff.Papel.ESPECIALISTA,
+                "ausente": "on",
+            },
+            instance=self.ana,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.non_field_errors() or form.errors.get("cobertura"))

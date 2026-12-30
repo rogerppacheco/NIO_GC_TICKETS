@@ -19,6 +19,7 @@ from .models import (
     ProblemaChamadoTI,
     ProblemaMobilidade,
     ParceiroPraca,
+    CoberturaParceiro,
     PerfilStaff,
     PlanejamentoSemanalRota,
     ProcessoAnexo,
@@ -164,6 +165,12 @@ admin.site.register(Anexo)
 class PerfilStaffAdmin(admin.ModelAdmin):
     list_display = ("user", "papel", "fte", "gerencia", "tipo_destino_mascara", "whatsapp")
     list_filter = ("papel", "gerencia", "tipo_destino_mascara")
+
+
+@admin.register(CoberturaParceiro)
+class CoberturaParceiroAdmin(admin.ModelAdmin):
+    list_display = ("perfil", "parceiro", "cobertura")
+    list_select_related = ("perfil", "parceiro", "cobertura")
 
 
 @admin.register(ConfigRespostaTipo)

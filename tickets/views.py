@@ -1929,9 +1929,12 @@ def especialistas_lista(request: HttpRequest) -> HttpResponse:
     especialistas = (
         User.objects.filter(perfil_staff__isnull=False)
         .select_related("perfil_staff", "perfil_staff__cobertura")
+        .prefetch_related("perfil_staff__coberturas_parceiro__cobertura")
         .annotate(qtd_parceiros=Count("parceiros_especialista"))
         .order_by("perfil_staff__papel", "first_name", "username")
     )
+    for especialista in especialistas:
+        especialista.cobertura_resumo = especialista.perfil_staff.resumo_cobertura()
     return render(
         request,
         "tickets/especialistas.html",
@@ -1991,8 +1994,28 @@ def especialista_form(request: HttpRequest, pk: int | None = None) -> HttpRespon
                 )
             return redirect("especialistas")
     parceiros = []
+    linhas_cobertura = []
     if instance:
-        parceiros = Parceiro.objects.filter(especialista=instance).order_by("nome")
+        parceiros = list(Parceiro.objects.filter(especialista=instance).order_by("nome"))
+        salvos = {}
+        perfil = getattr(instance, "perfil_staff", None)
+        if perfil:
+            salvos = dict(
+                perfil.coberturas_parceiro.values_list("parceiro_id", "cobertura_id")
+            )
+        for parceiro in parceiros:
+            escolhido = ""
+            if request.method == "POST":
+                escolhido = (request.POST.get(f"cobertura_parceiro_{parceiro.pk}") or "").strip()
+            elif salvos.get(parceiro.pk):
+                escolhido = salvos[parceiro.pk]
+            try:
+                cobertura_id = int(escolhido) if escolhido else None
+            except (TypeError, ValueError):
+                cobertura_id = None
+            linhas_cobertura.append(
+                {"parceiro": parceiro, "cobertura_id": cobertura_id}
+            )
     return render(
         request,
         "tickets/especialista_form.html",
@@ -2000,6 +2023,7 @@ def especialista_form(request: HttpRequest, pk: int | None = None) -> HttpRespon
             "form": form,
             "especialista": instance,
             "parceiros": parceiros,
+            "linhas_cobertura": linhas_cobertura,
             "titulo": "Editar acesso" if instance else "Novo especialista",
         },
     )
