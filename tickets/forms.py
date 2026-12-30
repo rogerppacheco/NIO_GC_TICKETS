@@ -737,7 +737,8 @@ class TicketCreateForm(forms.ModelForm):
             "email_solicitante": forms.EmailInput(attrs={"placeholder": "email@empresa.com"}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, parceiro_osab=None, **kwargs):
+        self.parceiro_osab = parceiro_osab
         super().__init__(*args, **kwargs)
         if "parceiro" in self.fields:
             self.fields["parceiro"].queryset = Parceiro.objects.filter(ativo=True)
@@ -895,6 +896,24 @@ class TicketCreateForm(forms.ModelForm):
                     self.add_error("descricao", "Descreva a solicitação.")
             elif motivo:
                 cleaned["descricao"] = motivo
+            if not (cleaned.get("sa") or "").strip():
+                from .services import buscar_sa_osab
+
+                parceiro = cleaned.get("parceiro") or self.parceiro_osab
+                sa = buscar_sa_osab(cleaned.get("pedido"), parceiro=parceiro)
+                if sa:
+                    cleaned["sa"] = sa
+                    self.errors.pop("sa", None)
+                else:
+                    self.errors.pop("sa", None)
+                    self.add_error(
+                        "sa",
+                        "Informe o SA. Consulte a consulta O.S. para ver o número do SA que gerou a instalação.",
+                    )
+            else:
+                from .services import normalizar_sa
+
+                cleaned["sa"] = normalizar_sa(cleaned.get("sa"))
         return cleaned
 
 

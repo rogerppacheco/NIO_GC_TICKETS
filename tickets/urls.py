@@ -72,6 +72,7 @@ urlpatterns = [
     path("fila/evolucao.xlsx", views.evolucao_excel, name="evolucao_excel"),
     path("fila/evolucao/", views.fila_evolucao, name="fila_evolucao"),
     path("tickets/novo/", views.ticket_criar, name="ticket_criar"),
+    path("tickets/api/sa-osab/", views.sa_osab_json, name="sa_osab_json"),
     path(
         "historico-arquivos/<int:pk>/baixar/",
         views.historico_arquivo_baixar,
@@ -131,6 +132,7 @@ urlpatterns = [
     ),
     path("repositorio/<slug:slug>/", repositorio_views.repositorio_detalhe, name="repositorio_detalhe"),
     path("abrir/formulario/", views.abrir_demanda_form, name="abrir_demanda_form"),
+    path("abrir/api/sa-osab/", views.sa_osab_json, name="sa_osab_parceiro_json"),
     path("abrir/inicio/", views.portal_parceiro, name="portal_parceiro"),
     path("abrir/contato/", views.portal_contato, name="portal_contato"),
     path(

@@ -224,6 +224,7 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
         "titulo": "OS recém instalada (até 14 dias): duas opções de retorno e a solicitação",
         "campos": [
             "pedido",
+            "sa",
             "nome_cliente",
             "documento_cliente",
             "cep",
@@ -245,6 +246,7 @@ CAMPOS_POR_TIPO: dict[str, dict] = {
         ],
         "obrigatorios": [
             "pedido",
+            "sa",
             "nome_cliente",
             "documento_cliente",
             "cep",

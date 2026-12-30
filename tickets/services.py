@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from .models import Anexo, Mascara, Mensagem, StatusTicket, Ticket
+from .models import Anexo, Mascara, Mensagem, StatusTicket, Ticket, TipoDemanda
 
 
 def ticket_tem_retorno(ticket: Ticket) -> bool:
@@ -171,7 +171,11 @@ def ticket_context(ticket: Ticket) -> dict[str, Any]:
         "tt": ticket.tt,
         "tt_vendedor": ticket.tt_vendedor,
         "tt_backoffice": ticket.tt_backoffice,
-        "os": ticket.pedido,
+        "os": (
+            f"{ticket.pedido} - {ticket.sa}"
+            if ticket.tipo == TipoDemanda.REPARO and ticket.pedido and ticket.sa
+            else ticket.pedido
+        ),
         "sa": ticket.sa,
         "tipo_pendencia": ticket.tipo_pendencia,
         "recorrencia": (
@@ -619,6 +623,44 @@ def notificar_demanda_com_anexo(ticket: Ticket, ator=None) -> int:
             interno=True,
         )
     return enviados
+
+
+def normalizar_sa(valor) -> str:
+    """Padroniza o SA da instalação no formato SA-00000000."""
+    texto = str(valor or "").strip().upper()
+    if texto.endswith(".0") and texto[:-2].replace("-", "").isdigit():
+        texto = texto[:-2]
+    if not texto or texto in {"NAN", "NONE", "NAT"}:
+        return ""
+    if texto.startswith("SA-"):
+        return texto
+    if texto.startswith("SA") and texto[2:].isdigit():
+        return f"SA-{texto[2:]}"
+    if texto.isdigit():
+        return f"SA-{texto}"
+    return texto
+
+
+def buscar_sa_osab(pedido: str | None, *, parceiro=None, parceiros=None) -> str:
+    """SA da instalação gravado na OSAB (coluna numero_ba) para o pedido/OS."""
+    from django.db.models import Q
+
+    from gestao.models import VendaOSAB
+
+    chave = chave_pedido_osab(pedido)
+    if not chave:
+        return ""
+    qs = VendaOSAB.objects.filter(pedido=chave).exclude(numero_ba="")
+    if parceiro is not None:
+        qs = qs.filter(
+            Q(parceiro=parceiro)
+            | Q(pdv_sap=parceiro.codigo_pdv)
+            | Q(pdv_nome__iexact=parceiro.nome)
+        )
+    elif parceiros is not None:
+        qs = qs.filter(parceiro__in=parceiros)
+    venda = qs.only("numero_ba").first()
+    return normalizar_sa(venda.numero_ba) if venda else ""
 
 
 def chave_pedido_osab(pedido: str | None) -> str:

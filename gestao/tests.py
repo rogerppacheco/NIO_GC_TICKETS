@@ -1330,6 +1330,76 @@ class CadastroParceirosOsabTests(TestCase):
         self.assertEqual(VendaOSAB.objects.get(pedido="P-SAP").pdv_sap, "1071234")
         self.assertEqual(Parceiro.objects.get(nome="AMAZONTECH").codigo_pdv, "1071234")
 
+    def test_import_osab_grava_numero_ba_e_atualiza_venda_existente(self):
+        Parceiro.objects.create(codigo_pdv="1068001", nome="RECORD")
+        hoje = timezone.localdate()
+        abertura = datetime(hoje.year, hoje.month, 1, 10, 0)
+        VendaOSAB.objects.create(
+            pedido="10843955",
+            pdv_nome="RECORD",
+            dt_ref=abertura,
+            data_abertura=abertura,
+        )
+        arquivo = _xlsx(
+            [
+                [
+                    "10843955",
+                    abertura,
+                    "TT1",
+                    "JOAO",
+                    "RECORD",
+                    abertura,
+                    abertura,
+                    "Concluído",
+                    "500",
+                    "SA-50941778",
+                ]
+            ],
+            [
+                "PEDIDO",
+                "DT_REF",
+                "MATRICULA_VENDEDOR",
+                "NOME_VENDEDOR",
+                "DESCRICAO",
+                "DATA_ABERTURA",
+                "DATA_FECHAMENTO",
+                "SITUACAO",
+                "VELOCIDADE",
+                "numero_ba",
+            ],
+        )
+        processar_osab(arquivo, "OSAB.xlsx", hoje.year, hoje.month)
+        self.assertEqual(VendaOSAB.objects.get(pedido="10843955").numero_ba, "SA-50941778")
+
+        arquivo_bi = _xlsx(
+            [
+                [
+                    "10843956",
+                    abertura,
+                    "TT1",
+                    "JOAO",
+                    "RECORD",
+                    abertura,
+                    "Concluído",
+                    "500",
+                    "SA-50941779",
+                ]
+            ],
+            [
+                "NR ORDEM",
+                "DT_REF",
+                "MATRICULA_VENDEDOR",
+                "NOME_VENDEDOR",
+                "DESCRICAO",
+                "DATA_ABERTURA",
+                "SITUACAO",
+                "VELOCIDADE",
+                "NR BA",
+            ],
+        )
+        processar_osab(arquivo_bi, "OSAB-BI.xlsx", hoje.year, hoje.month)
+        self.assertEqual(VendaOSAB.objects.get(pedido="10843956").numero_ba, "SA-50941779")
+
     def test_import_osab_grava_gerencia_no_especialista(self):
         hoje = timezone.localdate()
         abertura = datetime(hoje.year, hoje.month, 1, 10, 0)

@@ -12,7 +12,15 @@ from .excel import aplicar_aliases
 
 # Nome interno → nomes vistos no e-mail e no export do BI
 OSAB_CAMPOS: dict[str, list[str]] = {
-    "PEDIDO": ["PEDIDO", "NUMERO_PEDIDO", "PEDIDO_ID", "NUMERO_ORDEM", "nr_ordem_original"],
+    "PEDIDO": [
+        "PEDIDO",
+        "NUMERO_PEDIDO",
+        "PEDIDO_ID",
+        "NUMERO_ORDEM",
+        "NR ORDEM",
+        "NR_ORDEM",
+        "nr_ordem_original",
+    ],
     "DT_REF": ["DT_REF", "DATA_REF", "DT_REFERENCIA", "DATA_REFERENCIA"],
     "DESCRICAO": ["DESCRICAO", "nm_pdv_rel", "NM_PDV_REL", "APELIDO", "REDE"],
     "DATA_ABERTURA": ["DATA_ABERTURA", "DT_ABERTURA"],
@@ -53,6 +61,14 @@ OSAB_CAMPOS: dict[str, list[str]] = {
         "FORMA_PAGAMENTO",
         "FORMA_PGTO",
         "PAGAMENTO",
+    ],
+    "NUMERO_BA": [
+        "NUMERO_BA",
+        "numero_ba",
+        "NR BA",
+        "NR_BA",
+        "NUMERO BA",
+        "NÚMERO BA",
     ],
 }
 

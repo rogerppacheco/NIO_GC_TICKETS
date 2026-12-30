@@ -31,7 +31,7 @@
         <div class="grid-3">
           {% for key in schema.campos %}
             {% if key == "pedido" %}
-              <div><label>{{ labels_tipo.pedido|default:"Pedido / OS" }}</label><div>{{ ticket.pedido|default:"—" }}</div></div>
+              <div><label>{{ labels_tipo.pedido|default:"Pedido / OS" }}</label><div>{% if ticket.tipo == "reparo" and ticket.pedido and ticket.sa %}{{ ticket.pedido }} - {{ ticket.sa }}{% else %}{{ ticket.pedido|default:"—" }}{% endif %}</div></div>
             {% elif key == "documento_cliente" %}
               <div><label>{{ labels_tipo.documento_cliente|default:"CPF/CNPJ" }}</label><div>{{ ticket.documento_cliente|default:"—" }}</div></div>
             {% elif key == "tt" %}

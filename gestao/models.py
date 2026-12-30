@@ -128,6 +128,12 @@ class VendaOSAB(models.Model):
     meio_pagamento = models.CharField(max_length=100, blank=True)
     municipio = models.CharField("Município / praça", max_length=120, blank=True, db_index=True)
     gerencia = models.CharField("Gerência (OSAB)", max_length=120, blank=True, db_index=True)
+    numero_ba = models.CharField(
+        "SA da instalação (numero_ba)",
+        max_length=40,
+        blank=True,
+        db_index=True,
+    )
     data_importacao = models.DateTimeField(auto_now_add=True)
 
     class Meta:

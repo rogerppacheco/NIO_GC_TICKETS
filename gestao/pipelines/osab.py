@@ -45,7 +45,7 @@ from tickets.models import Parceiro
 
 from .comissao import pracas_btu_ativas, receita_mix
 
-ALIASES_PEDIDO = ["PEDIDO", "NUMERO_PEDIDO", "PEDIDO_ID", "NUMERO_ORDEM"]
+ALIASES_PEDIDO = ["PEDIDO", "NUMERO_PEDIDO", "PEDIDO_ID", "NUMERO_ORDEM", "NR ORDEM", "NR_ORDEM"]
 ALIASES_DT_REF = ["DT_REF", "DATA_REF", "DT_REFERENCIA", "DATA_REFERENCIA"]
 STATUS_IGNORADOS = [
     "Reprovado Analise de Fraude-PAYMENT_NOT_AUTHORIZED_RULE",
@@ -190,6 +190,8 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None, lote=None) -> dict:
             dados["oferta"] = texto(row.get(col_oferta), 200)
         if col_gerencia:
             dados["gerencia"] = texto(row.get(col_gerencia), 120)
+        if "NUMERO_BA" in trabalho.columns:
+            dados["numero_ba"] = texto(row.get("NUMERO_BA"), 40)
         registros.append((pedido, dt_ref, dados))
 
     # Libera o DataFrame cedo — planilhas OSAB são grandes.
@@ -235,6 +237,9 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None, lote=None) -> dict:
                 if dados.get("gerencia") and dados["gerencia"] != (reg.gerencia or ""):
                     reg.gerencia = dados["gerencia"]
                     mudou_meta = True
+                if dados.get("numero_ba") and dados["numero_ba"] != (reg.numero_ba or ""):
+                    reg.numero_ba = dados["numero_ba"]
+                    mudou_meta = True
                 if reg.dt_ref is None or dt_ref > reg.dt_ref:
                     for k, v in dados.items():
                         setattr(reg, k, v)
@@ -243,7 +248,14 @@ def persistir_vendas_osab(df: pd.DataFrame, indice=None, lote=None) -> dict:
                 elif mudou_meta:
                     campos = [
                         c
-                        for c in ("pdv_sap", "nm_gc", "municipio", "oferta", "gerencia")
+                        for c in (
+                            "pdv_sap",
+                            "nm_gc",
+                            "municipio",
+                            "oferta",
+                            "gerencia",
+                            "numero_ba",
+                        )
                         if dados.get(c)
                     ]
                     reg.save(update_fields=campos)

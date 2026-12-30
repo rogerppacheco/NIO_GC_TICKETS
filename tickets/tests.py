@@ -3703,6 +3703,7 @@ class ReparoDemandaTests(TestCase):
             "data_alternativa": "2026-11-12",
             "turno_alternativo": "tarde",
             "motivo_reparo": "Internet não funciona (total)",
+            "sa": "SA-50941778",
         }
         data.update(extra)
         return data
@@ -3755,6 +3756,60 @@ class ReparoDemandaTests(TestCase):
         itens = contexto_demanda_para_resposta(ticket)
         nomes = [i["name"] for i in itens]
         self.assertIn("documento_cliente", nomes)
+
+    def test_reparo_preenche_sa_pela_osab_e_mostra_ao_lado_da_os(self):
+        from gestao.models import VendaOSAB
+        from tickets.services import render_mascara, ticket_context
+
+        VendaOSAB.objects.create(
+            pedido="10843955",
+            pdv_nome=self.pdv.nome,
+            parceiro=self.pdv,
+            numero_ba="SA-50941778",
+        )
+        form = TicketCreateForm(data=self._dados(pedido="10843955", sa=""))
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["sa"], "SA-50941778")
+
+        sem_osab = TicketCreateForm(data=self._dados(pedido="999", sa=""))
+        self.assertFalse(sem_osab.is_valid())
+        self.assertIn("consulta O.S.", str(sem_osab.errors["sa"]))
+
+        ticket = Ticket.objects.create(
+            parceiro=self.pdv,
+            tipo=TipoDemanda.REPARO,
+            pedido="10843955",
+            sa="SA-50941778",
+        )
+        self.assertEqual(ticket_context(ticket)["os"], "10843955 - SA-50941778")
+        from tickets.management.commands.seed_nio import MASCARAS
+
+        template = next(m["template"] for m in MASCARAS if m["tipos"] == TipoDemanda.REPARO)
+        texto = render_mascara(Mascara(template=template), ticket)
+        self.assertIn("- *OS:* 10843955 - SA-50941778", texto)
+
+    def test_consulta_sa_da_osab_respeita_o_pdv(self):
+        from gestao.models import VendaOSAB
+        from tickets.seguranca import garantir_conta_parceiro
+
+        outro = Parceiro.objects.create(codigo_pdv="1068000", nome="OUTRO PDV")
+        VendaOSAB.objects.create(
+            pedido="10843955",
+            pdv_nome=self.pdv.nome,
+            parceiro=self.pdv,
+            numero_ba="SA-50941778",
+        )
+        user, _, _ = garantir_conta_parceiro(self.pdv, senha="tok-reparo", must_change=False)
+        self.client.force_login(user)
+        ok = self.client.get(reverse("sa_osab_parceiro_json"), {"pedido": "10843955"})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json()["sa"], "SA-50941778")
+
+        user_outro, _, _ = garantir_conta_parceiro(outro, senha="tok-outro", must_change=False)
+        self.client.force_login(user_outro)
+        bloqueado = self.client.get(reverse("sa_osab_parceiro_json"), {"pedido": "10843955"})
+        self.assertEqual(bloqueado.status_code, 200)
+        self.assertFalse(bloqueado.json()["encontrado"])
 
 
 @override_settings(STORAGES=STORAGES_TESTE)

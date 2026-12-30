@@ -905,7 +905,7 @@ def abrir_demanda_form(request: HttpRequest) -> HttpResponse:
         return redirecionar
 
     if request.method == "POST":
-        form = TicketPublicCreateForm(request.POST, request.FILES)
+        form = TicketPublicCreateForm(request.POST, request.FILES, parceiro_osab=parceiro)
         if form.is_valid():
             dup = _ticket_duplicado_recente(
                 user=request.user,
@@ -944,7 +944,8 @@ def abrir_demanda_form(request: HttpRequest) -> HttpResponse:
             return redirect("consulta_protocolo", protocolo=ticket.protocolo)
     else:
         form = TicketPublicCreateForm(
-            initial={"solicitante_nome": contato.nome}
+            initial={"solicitante_nome": contato.nome},
+            parceiro_osab=parceiro,
         )
     return render(
         request,
@@ -956,6 +957,33 @@ def abrir_demanda_form(request: HttpRequest) -> HttpResponse:
             "demanda_schema": schema_para_js(),
         },
     )
+
+
+@login_required
+@require_GET
+def sa_osab_json(request: HttpRequest) -> JsonResponse:
+    """SA da instalação (numero_ba da OSAB) para a OS informada no reparo."""
+    from .acesso import parceiro_de, parceiros_visiveis, tem_acesso_interno
+    from .services import buscar_sa_osab
+
+    pedido = (request.GET.get("pedido") or "").strip()
+    pdv = parceiro_de(request.user)
+    if pdv:
+        parceiro = pdv
+        parceiros = None
+    elif tem_acesso_interno(request.user):
+        parceiros = parceiros_visiveis(request.user)
+        parceiro = None
+        bruto = (request.GET.get("parceiro") or "").strip()
+        if bruto.isdigit():
+            parceiro = parceiros.filter(pk=int(bruto)).first()
+            if parceiro is None:
+                return JsonResponse({"ok": False, "sa": "", "encontrado": False}, status=403)
+            parceiros = None
+    else:
+        return JsonResponse({"ok": False, "sa": "", "encontrado": False}, status=403)
+    sa = buscar_sa_osab(pedido, parceiro=parceiro, parceiros=parceiros)
+    return JsonResponse({"ok": True, "sa": sa, "encontrado": bool(sa), "pedido": pedido})
 
 
 @login_required

@@ -298,7 +298,91 @@
       }
     }
 
+    function tipoAtual() {
+      return tipoSelect ? tipoSelect.value : "";
+    }
+
+    function atualizarResumoOsSa() {
+      const pedido = form.querySelector('[name="pedido"]');
+      const sa = form.querySelector('[name="sa"]');
+      const resumo = form.querySelector("[data-os-sa-resumo]");
+      if (!resumo) return;
+      const os = pedido ? pedido.value.trim() : "";
+      const numeroSa = sa ? sa.value.trim() : "";
+      if (tipoAtual() === "reparo" && os && numeroSa) {
+        resumo.hidden = false;
+        resumo.textContent = os + " - " + numeroSa;
+      } else {
+        resumo.hidden = true;
+        resumo.textContent = "";
+      }
+    }
+
+    let consultaSa = 0;
+    function consultarSaOsab() {
+      if (tipoAtual() !== "reparo") {
+        const ajuda = form.querySelector("[data-sa-ajuda]");
+        if (ajuda) ajuda.hidden = true;
+        atualizarResumoOsSa();
+        return;
+      }
+      const urlBase = form.getAttribute("data-sa-osab-url");
+      const pedido = form.querySelector('[name="pedido"]');
+      const sa = form.querySelector('[name="sa"]');
+      const ajuda = form.querySelector("[data-sa-ajuda]");
+      const parceiro = form.querySelector('[name="parceiro"]');
+      const os = pedido ? pedido.value.trim() : "";
+      if (!urlBase || !os || !sa) {
+        if (ajuda) ajuda.hidden = true;
+        atualizarResumoOsSa();
+        return;
+      }
+      const seq = ++consultaSa;
+      const url = new URL(urlBase, window.location.origin);
+      url.searchParams.set("pedido", os);
+      if (parceiro && parceiro.value) url.searchParams.set("parceiro", parceiro.value);
+      fetch(url.toString(), { headers: { "X-Requested-With": "XMLHttpRequest" } })
+        .then(function (resp) { return resp.ok ? resp.json() : null; })
+        .then(function (data) {
+          if (seq !== consultaSa || !data) return;
+          if (data.encontrado && data.sa) {
+            if (!sa.value.trim() || sa.dataset.saAuto === "1") {
+              sa.value = data.sa;
+              sa.dataset.saAuto = "1";
+            }
+            if (ajuda) ajuda.hidden = true;
+          } else if (ajuda) {
+            ajuda.hidden = false;
+            if (sa.dataset.saAuto === "1") {
+              sa.value = "";
+              sa.dataset.saAuto = "";
+            }
+          }
+          atualizarResumoOsSa();
+        })
+        .catch(function () {
+          if (ajuda) ajuda.hidden = false;
+        });
+    }
+
     form.addEventListener("change", apply);
+    form.addEventListener("change", function (ev) {
+      const nome = ev.target && ev.target.name;
+      if (nome === "tipo" || nome === "pedido" || nome === "parceiro" || nome === "sa") {
+        consultarSaOsab();
+      }
+    });
+    const pedidoCampo = form.querySelector('[name="pedido"]');
+    if (pedidoCampo) {
+      pedidoCampo.addEventListener("blur", consultarSaOsab);
+    }
+    const saCampo = form.querySelector('[name="sa"]');
+    if (saCampo) {
+      saCampo.addEventListener("input", function () {
+        saCampo.dataset.saAuto = "";
+        atualizarResumoOsSa();
+      });
+    }
     form.addEventListener("input", function (ev) {
       const t = ev.target;
       if (t && (t.name === "tipo" || (schema[tipoSelect && tipoSelect.value] || {}).visivel_se)) {
@@ -329,6 +413,7 @@
     });
 
     apply();
+    consultarSaOsab();
   }
 
   function boot() {

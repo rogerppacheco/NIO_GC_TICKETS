@@ -3,7 +3,7 @@
 <div class="panel demanda-panel" style="max-width:100%">
   <div class="panel-b">
     <p class="help demanda-hint" data-tipo-hint>Selecione o tipo da demanda para ver só os campos necessários.</p>
-    <form method="post" enctype="multipart/form-data" class="demanda-form-enterprise demanda-form-ultra" data-demanda-form data-demanda-draft-key="nio_demanda_draft_v1">
+    <form method="post" enctype="multipart/form-data" class="demanda-form-enterprise demanda-form-ultra" data-demanda-form data-demanda-draft-key="nio_demanda_draft_v1" data-sa-osab-url="{% if parceiro %}{% url 'sa_osab_parceiro_json' %}{% else %}{% url 'sa_osab_json' %}{% endif %}">
       {% csrf_token %}
 
       <fieldset class="demanda-fieldset" data-section="identificacao">
@@ -34,6 +34,8 @@
               <label for="{{ field.id_for_label }}">{{ field.label }}</label>
               {{ field }}
               {% if field.name == 'cep' %}<div class="help demanda-help">ViaCEP preenche o endereço ao sair do campo.</div>{% endif %}
+              {% if field.name == 'pedido' %}<div class="help demanda-help" data-os-sa-resumo hidden></div>{% endif %}
+              {% if field.name == 'sa' %}<div class="help demanda-help" data-sa-ajuda hidden>O SA não veio da OSAB. Consulte a consulta O.S. para ver o número do SA que gerou a instalação e preencha este campo.</div>{% endif %}
               {% if field.name == 'protocolo_atendimento' %}<div class="help demanda-help">Informe o protocolo aberto pelo cliente ao ligar no 0800 001 1000 ou no atendimento do WhatsApp 21 3605-1000.</div>{% endif %}
               {% if field.errors %}<div class="help demanda-help-error">{{ field.errors|striptags }}</div>{% endif %}
             </div>
